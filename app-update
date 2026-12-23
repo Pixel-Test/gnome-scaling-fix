@@ -39,8 +39,11 @@ update() {
 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  GIT_TERMINAL_PROMPT=0 timeout 300 git -c advice.detachedHead=false \
-    clone --quiet --depth 1 --branch "$tag" "$REPO" "$work/source" || return 1
+  # Not "clone --branch", which prints a warning for annotated tags
+  git init --quiet "$work/source"
+  GIT_TERMINAL_PROMPT=0 timeout 300 git -C "$work/source" \
+    fetch --quiet --depth 1 "$REPO" "refs/tags/$tag" || return 1
+  git -C "$work/source" checkout --quiet FETCH_HEAD || return 1
   if [[ $(<"$work/source/VERSION") != "${tag#v}" ]]; then
     echo "Release $tag contains a different version, ignoring it" >&2
     return 1

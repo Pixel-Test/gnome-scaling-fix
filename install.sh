@@ -29,8 +29,10 @@ main() {
 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$tag" \
-    "$REPO" "$work/source"
+  # Not "clone --branch", which prints a warning for annotated tags
+  git init --quiet "$work/source"
+  git -C "$work/source" fetch --quiet --depth 1 "$REPO" "refs/tags/$tag"
+  git -C "$work/source" checkout --quiet FETCH_HEAD
   "$work/source/app-setup" install
 }
 
