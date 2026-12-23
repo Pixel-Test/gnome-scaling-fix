@@ -20,7 +20,6 @@ from translations import _
 from window import Window
 
 APP_ID = "io.github.MutterFractionalFix"
-PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 ROOT = Path(__file__).resolve().parent.parent
 
 CSS = """
@@ -62,7 +61,7 @@ class Application(Adw.Application):
 
     def _check_update(self, seconds_left=600):
         """Called by a systemd unit at login and when Mutter was updated."""
-        if PACMAN_LOCK.exists() and seconds_left > 0:
+        if seconds_left > 0 and system.are_packages_changing():
             self.hold()
             GLib.timeout_add_seconds(2, self._continue_check, seconds_left - 2)
             return
@@ -91,12 +90,13 @@ class Application(Adw.Application):
         Adw.AboutDialog(
             application_name=_("Scaling Fix"), application_icon=APP_ID,
             version=updates.RUNNING_VERSION,
-            website="https://github.com/Pixel-Test/gnome-scaling-fix", license_type=Gtk.License.GPL_2_0,
+            website="https://github.com/Pixel-Test/gnome-scaling-fix",
+            license_type=Gtk.License.GPL_2_0,
             comments=_("Unofficial fix for fractional scaling of X11 apps in "
                        "GNOME")).present(self._window)
 
     def _ask_uninstall(self):
-        installed = system.is_provided(system.MARKER)
+        installed = system.is_fix_installed()
         dialog = Adw.AlertDialog(
             heading=_("Uninstall This App?"),
             body=_("This only removes the app. The fix itself stays installed, "

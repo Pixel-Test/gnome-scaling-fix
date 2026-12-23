@@ -12,9 +12,8 @@ from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-MARKER = "mutter-xwayland-fractional"
-HOOK = Path("/etc/pacman.d/hooks", f"{MARKER}.hook")
-REVISION = 2  # of the patch, same as in mutter-fractional-fix
+# Knows how the distribution manages packages
+SCRIPT = Path(__file__).resolve().parent.parent / "mutter-fractional-fix"
 
 
 class State(enum.Enum):
@@ -125,25 +124,40 @@ def is_mutter_replaced(proc: Path = Path("/proc")) -> bool:
     return False
 
 
-def is_provided(dependency: str) -> bool:
-    return subprocess.run(["pacman", "-T", dependency], capture_output=True,
+def read_package_state() -> str:
+    """One of: unsupported, none, installed, outdated, replaced."""
+    result = subprocess.run([str(SCRIPT), "state"], capture_output=True,
+                            text=True, check=False)
+    return result.stdout.strip()
+
+
+def are_packages_changing() -> bool:
+    """Whether the package manager is running right now."""
+    return subprocess.run([str(SCRIPT), "busy"], capture_output=True,
                           check=False).returncode == 0
 
 
+def is_fix_installed() -> bool:
+    return read_package_state() in ("installed", "outdated")
+
+
 def read_state() -> State:
-    if (not shutil.which("pacman") or
-            os.environ.get("XDG_SESSION_TYPE") != "wayland" or
+    if (os.environ.get("XDG_SESSION_TYPE") != "wayland" or
             "GNOME" not in os.environ.get("XDG_CURRENT_DESKTOP", "")):
         return State.UNSUPPORTED
-    installed = is_provided(MARKER)
-    if installed and not is_provided(f"{MARKER}>={REVISION}"):
-        return State.OUTDATED
-    if not installed and HOOK.exists():
-        return State.REPLACED
-    if is_mutter_replaced():
-        return (State.LOGOUT_TO_ACTIVATE if installed
-                else State.LOGOUT_TO_DEACTIVATE)
-    return State.INSTALLED if installed else State.NOT_INSTALLED
+    match read_package_state():
+        case "installed":
+            return (State.LOGOUT_TO_ACTIVATE if is_mutter_replaced()
+                    else State.INSTALLED)
+        case "outdated":
+            return State.OUTDATED
+        case "replaced":
+            return State.REPLACED
+        case "none":
+            return (State.LOGOUT_TO_DEACTIVATE if is_mutter_replaced()
+                    else State.NOT_INSTALLED)
+        case _:
+            return State.UNSUPPORTED
 
 
 @dataclass(frozen=True)

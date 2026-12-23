@@ -59,9 +59,11 @@ GERMAN = {
         "abzuschließen.",
     "Log Out…": "Abmelden …",
     "Not Supported": "Nicht unterstützt",
-    "This app needs GNOME on Wayland and an Arch-based distribution.":
-        "Diese App benötigt GNOME unter Wayland und eine Arch-basierte "
-        "Distribution.",
+    "This app needs GNOME on Wayland and Fedora or an Arch-based distribution. "
+    "Image-based systems such as Silverblue aren't supported.":
+        "Diese App benötigt GNOME unter Wayland und Fedora oder eine "
+        "Arch-basierte Distribution. Abbild-basierte Systeme wie Silverblue "
+        "werden nicht unterstützt.",
     # Displays
     "Display": "Bildschirm",
     "Scale": "Skalierung",
@@ -144,8 +146,14 @@ GERMAN = {
     "again.":
         "Gerade läuft eine andere Installation oder ein Update. Warte, bis es "
         "fertig ist, und versuch es noch einmal.",
-    "A required program is missing. Install the package base-devel.":
-        "Ein benötigtes Programm fehlt. Installiere das Paket base-devel.",
+    "A required program is missing. The error output shows which one.":
+        "Ein benötigtes Programm fehlt. Die Fehlerausgabe zeigt, welches.",
+    "Image-based systems such as Silverblue and Bazzite aren't supported. "
+    "Nothing was changed.":
+        "Abbild-basierte Systeme wie Silverblue und Bazzite werden nicht "
+        "unterstützt. Es wurde nichts verändert.",
+    "This distribution isn't supported. Nothing was changed.":
+        "Diese Distribution wird nicht unterstützt. Es wurde nichts verändert.",
     "The build tools couldn't be installed. Updating your system first often "
     "helps.":
         "Die Bauwerkzeuge konnten nicht installiert werden. Oft hilft es, "

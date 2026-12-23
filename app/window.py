@@ -37,7 +37,10 @@ ERROR_TEXT = {
                 "removed.",
     "busy": "Another installation or update is running. Wait until it's done "
             "and try again.",
-    "tools": "A required program is missing. Install the package base-devel.",
+    "tools": "A required program is missing. The error output shows which one.",
+    "atomic": "Image-based systems such as Silverblue and Bazzite aren't "
+              "supported. Nothing was changed.",
+    "unsupported": "This distribution isn't supported. Nothing was changed.",
     "dependencies": "The build tools couldn't be installed. Updating your "
                     "system first often helps.",
     "build": "Mutter couldn't be built. Nothing was installed.",
@@ -284,8 +287,9 @@ class Window(Adw.ApplicationWindow):
             case State.UNSUPPORTED:
                 self._set_overview(
                     "dialog-error-symbolic", "error", _("Not Supported"),
-                    _("This app needs GNOME on Wayland and an Arch-based "
-                      "distribution."))
+                    _("This app needs GNOME on Wayland and Fedora or an "
+                      "Arch-based distribution. Image-based systems such as "
+                      "Silverblue aren't supported."))
 
     def _set_overview(self, icon, icon_style, title, description,
                       button=None, button_style=None, action=None) -> None:

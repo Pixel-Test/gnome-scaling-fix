@@ -19,8 +19,10 @@ HERE=$(dirname "$(realpath "$0")")
 readonly HERE
 
 newest_tag() {
-  GIT_TERMINAL_PROMPT=0 timeout 60 git ls-remote --tags --refs "$REPO" 'v*' |
-    sed -nE 's|.*refs/tags/(v[0-9]+(\.[0-9]+)*)$|\1|p' | sort -V | tail -1
+  local url
+  url=$(curl -fsSL -m 60 -o /dev/null -w '%{url_effective}' "$REPO/releases/latest") ||
+    return 1
+  sed -nE 's|.*/releases/tag/(v[0-9]+(\.[0-9]+)*)$|\1|p' <<<"$url"
 }
 
 update() {
@@ -39,11 +41,9 @@ update() {
 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  # Not "clone --branch", which prints a warning for annotated tags
-  git init --quiet "$work/source"
-  GIT_TERMINAL_PROMPT=0 timeout 300 git -C "$work/source" \
-    fetch --quiet --depth 1 "$REPO" "refs/tags/$tag" || return 1
-  git -C "$work/source" checkout --quiet FETCH_HEAD || return 1
+  mkdir "$work/source"
+  curl -fsSL -m 300 -o "$work/source.tar.gz" "$REPO/archive/refs/tags/$tag.tar.gz" &&
+    tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components=1 || return 1
   if [[ $(<"$work/source/VERSION") != "${tag#v}" ]]; then
     echo "Release $tag contains a different version, ignoring it" >&2
     return 1

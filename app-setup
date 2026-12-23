@@ -80,7 +80,7 @@ install_app() {
   # Replace it in one step, the app may be running
   rm -rf "$TARGET.new"
   mkdir -p "$TARGET.new"
-  cp -r "$HERE"/{app,patches,tests,mutter-fractional-fix,app-setup,app-update,VERSION,LICENSE} \
+  cp -r "$HERE"/{app,distro,patches,tests,mutter-fractional-fix,app-setup,app-update,VERSION,LICENSE} \
     "$TARGET.new"
   rm -rf "$TARGET.new/app/__pycache__" "$TARGET"
   mv "$TARGET.new" "$TARGET"

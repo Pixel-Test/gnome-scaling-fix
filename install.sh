@@ -15,24 +15,31 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # In a function, so that nothing runs if the download is cut off
 main() {
   (( EUID != 0 )) || die "run this as your normal user"
-  local tool tag
-  for tool in git pacman makepkg cc gnome-shell; do
-    command -v "$tool" >/dev/null ||
-      die "'$tool' not found. This needs GNOME, an Arch-based system and base-devel."
-  done
+  local tag url packages="python-gobject and libadwaita"
+  if [[ -e /run/ostree-booted ]]; then
+    die "image-based systems such as Silverblue and Bazzite are not supported"
+  elif [[ -e /etc/fedora-release ]] && command -v dnf >/dev/null; then
+    packages="python3-gobject and libadwaita"
+  elif command -v pacman >/dev/null; then
+    command -v makepkg >/dev/null && command -v git >/dev/null &&
+      command -v cc >/dev/null || die "please install base-devel and git"
+  else
+    die "this needs Fedora or an Arch-based distribution"
+  fi
+  command -v gnome-shell >/dev/null || die "this is only for GNOME"
   python3 -c 'import gi; gi.require_version("Adw", "1")' 2>/dev/null ||
-    die "please install python-gobject and libadwaita"
+    die "please install $packages"
 
-  tag=$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO" 'v*' |
-    sed -nE 's|.*refs/tags/(v[0-9]+(\.[0-9]+)*)$|\1|p' | sort -V | tail -1)
+  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$REPO/releases/latest") ||
+    die "could not reach $REPO"
+  tag=$(sed -nE 's|.*/releases/tag/(v[0-9]+(\.[0-9]+)*)$|\1|p' <<<"$url")
   [[ -n $tag ]] || die "no release found at $REPO"
 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  # Not "clone --branch", which prints a warning for annotated tags
-  git init --quiet "$work/source"
-  git -C "$work/source" fetch --quiet --depth 1 "$REPO" "refs/tags/$tag"
-  git -C "$work/source" checkout --quiet FETCH_HEAD
+  mkdir "$work/source"
+  curl -fsSL "$REPO/archive/refs/tags/$tag.tar.gz" |
+    tar -xz -C "$work/source" --strip-components=1
   "$work/source/app-setup" install
 }
 

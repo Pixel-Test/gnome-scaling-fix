@@ -126,51 +126,50 @@ class TranslationTest(unittest.TestCase):
         self.assertEqual(texts - set(translations.GERMAN), set())
 
     def test_every_error_is_explained(self):
-        script = Path(__file__).parent.parent / "mutter-fractional-fix"
-        used = set(re.findall(r'(?:fail|fail_root \$\?) ([a-z]+) "',
-                              script.read_text()))
+        root = Path(__file__).parent.parent
+        used = set()
+        for script in (root / "mutter-fractional-fix", *root.glob("distro/*.sh")):
+            used |= set(re.findall(
+                r'(?:fail|fail_root (?:\$\?|"\$status")) ([a-z]+) "',
+                script.read_text()))
         self.assertEqual(used, set(window_module.ERROR_TEXT))
 
 
 class StateTest(unittest.TestCase):
-    def read(self, provided, hook=False, replaced=False, displays=()):
-        with tempfile.NamedTemporaryFile() as file, \
-             mock.patch.dict(os.environ, XDG_SESSION_TYPE="wayland",
-                             XDG_CURRENT_DESKTOP="GNOME"), \
-             mock.patch.object(system, "is_provided", lambda dep: dep in provided), \
+    def read(self, package, replaced=False, displays=(), desktop="GNOME"):
+        with mock.patch.dict(os.environ, XDG_SESSION_TYPE="wayland",
+                             XDG_CURRENT_DESKTOP=desktop), \
+             mock.patch.object(system, "read_package_state", lambda: package), \
              mock.patch.object(system, "is_mutter_replaced", lambda: replaced), \
-             mock.patch.object(system, "HOOK",
-                               Path(file.name if hook else "/nonexistent")), \
              mock.patch.object(system, "read_displays", lambda _: list(displays)):
             return system.read_snapshot().state
 
     def test_states(self):
-        old = [system.MARKER]
-        new = [*old, f"{system.MARKER}>={system.REVISION}"]
         whole = replace(RIGHT, scale=2.0)
-        for expected, arguments in (
-                (State.NOT_INSTALLED, {"provided": []}),
-                (State.INSTALLED, {"provided": new, "hook": True}),
-                (State.OUTDATED, {"provided": old, "hook": True}),
-                (State.REPLACED, {"provided": [], "hook": True}),
-                (State.REPLACED, {"provided": [], "hook": True, "replaced": True}),
-                (State.LOGOUT_TO_DEACTIVATE, {"provided": [], "replaced": True}),
-                (State.LOGOUT_TO_ACTIVATE,
-                 {"provided": new, "replaced": True, "displays": [WRONG]}),
-                (State.LOGOUT_TO_ACTIVATE,
-                 {"provided": new, "replaced": True, "displays": [whole]}),
-                (State.LOGOUT_TO_ACTIVATE, {"provided": new, "replaced": True}),
-                (State.UPDATED,
-                 {"provided": new, "replaced": True, "displays": [RIGHT]})):
-            with self.subTest(expected=expected, **arguments):
-                self.assertEqual(self.read(**arguments), expected)
+        for expected, package, arguments in (
+                (State.NOT_INSTALLED, "none", {}),
+                (State.INSTALLED, "installed", {}),
+                (State.OUTDATED, "outdated", {}),
+                (State.REPLACED, "replaced", {}),
+                (State.REPLACED, "replaced", {"replaced": True}),
+                (State.UNSUPPORTED, "unsupported", {}),
+                (State.UNSUPPORTED, "", {}),
+                (State.UNSUPPORTED, "installed", {"desktop": "KDE"}),
+                (State.LOGOUT_TO_DEACTIVATE, "none", {"replaced": True}),
+                (State.LOGOUT_TO_ACTIVATE, "installed",
+                 {"replaced": True, "displays": [WRONG]}),
+                (State.LOGOUT_TO_ACTIVATE, "installed",
+                 {"replaced": True, "displays": [whole]}),
+                (State.LOGOUT_TO_ACTIVATE, "installed", {"replaced": True}),
+                (State.UPDATED, "installed",
+                 {"replaced": True, "displays": [RIGHT]})):
+            with self.subTest(expected=expected, package=package, **arguments):
+                self.assertEqual(self.read(package, **arguments), expected)
 
-
-class RevisionTest(unittest.TestCase):
-    def test_same_in_script(self):
-        script = Path(__file__).parent.parent / "mutter-fractional-fix"
-        self.assertIn(f"readonly REVISION={system.REVISION} ",
-                      script.read_text())
+    def test_script_answers(self):
+        self.assertIn(system.read_package_state(),
+                      ("unsupported", "none", "installed", "outdated", "replaced"))
+        self.assertIsInstance(system.are_packages_changing(), bool)
 
 
 class X11ScaleTest(unittest.TestCase):
@@ -258,7 +257,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(log[:2], ["", "gr\ufffd\ufffde"])
         self.assertEqual(log[2], "no newline" + 9000 * "x")
 
-    def test_cannot_cancel_pacman(self):
+    def test_cannot_cancel_installation(self):
         _progress, result, _log = self.run_script(
             'echo "@stage install"; sleep 0.3', cancel_at="install")
         self.assertEqual(result, (True, False))
@@ -430,24 +429,21 @@ class ApplicationTest(unittest.TestCase):
         sent = []
         app.send_notification = lambda name, _notification: sent.append(name)
         app.withdraw_notification = lambda name: sent.append(f"-{name}")
-        with tempfile.TemporaryDirectory() as directory:
-            lock = Path(directory, "db.lck")
-            lock.touch()
-            state = State.REPLACED
-            with mock.patch.object(main, "PACMAN_LOCK", lock), \
-                 mock.patch.object(system, "read_state", lambda: state):
-                app._check_update()
-                self.assertEqual(sent, [], "must wait for pacman")
-                lock.unlink()
-                iterate(4, until=lambda: sent)
-                self.assertEqual(sent, ["update"])
-                state = State.OUTDATED
-                app._check_update()
-                self.assertEqual(sent, ["update", "update"])
-                sent.pop()
-                state = State.INSTALLED
-                app._check_update()
-                self.assertEqual(sent, ["update", "-update"])
+        state, busy = State.REPLACED, True
+        with mock.patch.object(system, "are_packages_changing", lambda: busy), \
+             mock.patch.object(system, "read_state", lambda: state):
+            app._check_update()
+            self.assertEqual(sent, [], "must wait for the package manager")
+            busy = False
+            iterate(4, until=lambda: sent)
+            self.assertEqual(sent, ["update"])
+            state = State.OUTDATED
+            app._check_update()
+            self.assertEqual(sent, ["update", "update"])
+            sent.pop()
+            state = State.INSTALLED
+            app._check_update()
+            self.assertEqual(sent, ["update", "-update"])
 
 
 if __name__ == "__main__":

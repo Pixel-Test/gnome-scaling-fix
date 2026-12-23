@@ -9,7 +9,15 @@ Auflösung. Die Messwerte stehen in der [englischen README](README.md).
 
 ## Benutzung
 
-Benötigt eine Arch-basierte Distribution, GNOME unter Wayland und `base-devel`.
+Benötigt GNOME unter Wayland und eine dieser Distributionen:
+
+| Distribution | GNOME | Getestet |
+|--------------|-------|----------|
+| Arch-basiert (mit `base-devel` und `git`) | 51 | CachyOS, auf einem echten Desktop |
+| Fedora 45 | 51 | im Container, noch nicht mit echtem Desktop und Spielen |
+| Fedora 44 | 50 | im Container, noch nicht mit echtem Desktop und Spielen |
+
+Abbild-basierte Systeme wie Silverblue und Bazzite werden nicht unterstützt.
 
 ### App
 
@@ -43,14 +51,14 @@ Ohne Angabe erscheint ein Menü.
 GNOME mit der vorherigen Version weiter.
 
 `install` baut die Mutter-Version deiner Distribution mit
-[einem Patch](patches/xwayland-fractional-scale.patch) neu und testet sie vor der
+[einem Patch](patches) neu und testet sie vor der
 Installation in einer eigenen, unsichtbaren Sitzung. Schlägt etwas fehl, wird
 nichts installiert.
 
 ## Gut zu wissen
 
 - **Updates ersetzen den Fix.** Ein Mutter-Update bringt das Originalpaket
-  zurück; pacman erinnert dich dann, `install` erneut auszuführen. Für eine neue
+  zurück, führe dann `install` noch einmal aus. Für eine neue
   Mutter-Version kann ein angepasster Patch nötig sein.
 - **Nach einem Mutter-Update** merkt die App, dass der Fix fehlt, schickt eine
   Benachrichtigung und baut ihn mit einem Klick wieder ein. Passt der Patch noch
@@ -74,7 +82,8 @@ nichts installiert.
   höchsten Skalierung. Auf den anderen sehen X11-Programme weiterhin eine höhere
   Auflösung.
 - **Falls der Desktop nicht startet:** mit Strg+Alt+F3 auf eine Textkonsole
-  wechseln, anmelden und `sudo pacman -S mutter` ausführen.
+  wechseln, anmelden und `sudo pacman -S mutter` ausführen, unter
+  Fedora `sudo dnf distro-sync mutter mutter-common`.
 
 Inoffizieller Patch, nicht vom GNOME-Projekt. Lizenz: GPL-2.0-or-later, wie
 Mutter.

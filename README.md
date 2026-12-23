@@ -22,7 +22,15 @@ What X11 clients see on a 3840×2160 monitor, measured with Mutter 51.2:
 
 ## Usage
 
-Requires an Arch-based distribution, GNOME on Wayland and `base-devel`.
+Requires GNOME on Wayland and one of:
+
+| Distribution | GNOME | Tested |
+|--------------|-------|--------|
+| Arch-based (needs `base-devel` and `git`) | 51 | CachyOS, on a real desktop |
+| Fedora 45 | 51 | in a container, not yet with a real desktop and games |
+| Fedora 44 | 50 | in a container, not yet with a real desktop and games |
+
+Image-based systems such as Silverblue and Bazzite aren't supported.
 
 ### App
 
@@ -55,15 +63,14 @@ Without an argument it shows a menu.
 running the previous version.
 
 `install` rebuilds your distribution's own Mutter version with
-[one patch](patches/xwayland-fractional-scale.patch), and tests the result in a
+[one patch](patches), and tests the result in a
 separate headless session before installing it. If anything fails, nothing is
 installed.
 
 ## Good to know
 
 - **Updates replace the fix.** A Mutter update installs the original package
-  again; pacman then reminds you to run `install` again. A new Mutter version
-  may need an updated patch.
+  again, then run `install` once more. A new Mutter version may need an updated patch.
 - **After a Mutter update** the app notices that the fix is gone, sends a
   notification and adds it again with one click. If the patch doesn't fit the new
   version yet, it says so and changes nothing.
@@ -84,7 +91,9 @@ installed.
 - **Several monitors:** Xwayland has a single scale, that of the monitor with the
   highest one. On the others, X11 apps still see a higher resolution.
 - **If the desktop doesn't start:** switch to a text console with
-  Ctrl+Alt+F3, log in and run `sudo pacman -S mutter`.
+  Ctrl+Alt+F3, log in and run
+  `sudo pacman -S mutter`, or on Fedora
+  `sudo dnf distro-sync mutter mutter-common`.
 
 ## Tests
 

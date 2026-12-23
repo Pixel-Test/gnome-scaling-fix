@@ -21,7 +21,7 @@ STAGES = {
     "remove": (0.10, 1.00),
     "cleanup": (0.95, 1.00),
 }
-# Interrupting pacman could leave a half-installed package behind
+# Interrupting the package manager could leave a half-installed package behind
 UNINTERRUPTIBLE = {"dependencies", "install", "remove", "cleanup"}
 EXCERPT_LINES = 15
 

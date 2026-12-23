@@ -3,25 +3,36 @@
 #
 # Makes GNOME give X11 apps and games the real monitor resolution when using a
 # fractional scale (125 %, 133 %, 150 %, ...), by rebuilding the distribution's
-# own Mutter package with a small patch.
+# own Mutter package with a small patch. What differs between distributions is in
+# the distro folder.
 #
 # Usage: mutter-fractional-fix [install|remove|status|build]
+#        mutter-fractional-fix state   for the app: unsupported, none, installed,
+#                                      outdated or replaced
+#        mutter-fractional-fix busy    whether packages are being changed
 
 set -euo pipefail
 
-readonly PACKAGING_REPO=https://gitlab.archlinux.org/archlinux/packaging/packages/mutter.git
 readonly MARKER=mutter-xwayland-fractional   # "provided" by the patched package
 readonly REVISION=2   # of the patch, increase it whenever the patch changes
-readonly HOOK=/etc/pacman.d/hooks/$MARKER.hook
 readonly CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/mutter-fractional-fix
 
 SELF=$(realpath "$0")
 HERE=$(dirname "$SELF")
 readonly SELF HERE
-readonly PATCH=$HERE/patches/xwayland-fractional-scale.patch
+
+if [[ -e /etc/fedora-release && ! -e /etc/pacman.conf ]]; then
+  readonly DISTRO=fedora
+elif command -v pacman >/dev/null; then
+  readonly DISTRO=arch
+else
+  readonly DISTRO=
+fi
 
 # Build dependencies we installed ourselves and have to remove again
 build_deps=()
+# The packages we built
+packages=()
 # Set while installing, to not leave the downloads behind
 remove_cache=false
 
@@ -65,92 +76,33 @@ as_root() {
   fi
 }
 
-is_patched() { pacman -T "$MARKER" >/dev/null; }
-is_up_to_date() { pacman -T "$MARKER>=$REVISION" >/dev/null; }
-
-check_lock() {
-  [[ ! -e $(pacman-conf DBPath)/db.lck ]] ||
-    fail busy "another package installation is running"
+patch_does_not_fit() {
+  fail patch "the fix doesn't fit Mutter $(installed_version) yet, nothing was installed"
 }
 
 check_system() {
-  (( EUID != 0 )) || die "run this as your normal user; it asks for sudo itself"
-  local tool
-  for tool in pacman makepkg git cc; do
-    command -v "$tool" >/dev/null ||
-      fail tools "'$tool' not found (this needs an Arch-based system with base-devel)"
-  done
-  check_lock
-  pacman -Q mutter >/dev/null 2>&1 || die "Mutter is not installed"
-  [[ -f $PATCH ]] || die "patch not found: $PATCH"
-}
-
-# Prints the Arch packaging tag for the installed version, e.g. 51.2-2.
-# Rebuilds by derivatives (51.2-2.1) and our own package map to the same tag.
-packaging_tag() {
+  (( EUID != 0 )) || die "run this as your normal user; it asks for root itself"
+  check_tools
   local version
-  version=$(pacman -Q mutter | cut -d' ' -f2)
-  printf '%s-%s\n' "${version%-*}" "$(cut -d. -f1 <<<"${version##*-}")"
-}
-
-prepare_sources() { # TAG
-  rm -rf "$CACHE"
-  mkdir -p "$CACHE"
-  local status=0
-  git ls-remote --exit-code --tags "$PACKAGING_REPO" "$1" >/dev/null || status=$?
-  (( status != 2 )) || fail packaging "no Arch packaging found for Mutter $1"
-  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$1" \
-    "$PACKAGING_REPO" "$CACHE/package" ||
-    fail download "could not download the packaging"
-  cp "$PATCH" "$CACHE/package/"
-
-  # Extend the official PKGBUILD instead of replacing it, so that whatever the
-  # distribution does for this version is kept.
-  cat >>"$CACHE/package/PKGBUILD" <<PKGBUILD
-
-### Added by mutter-fractional-fix ###
-pkgrel=\${pkgrel%%.*}.9$REVISION
-source+=("${PATCH##*/}")
-b2sums+=("$(b2sum "$PATCH" | cut -d' ' -f1)")
-eval "\$(declare -f prepare | sed '1s/prepare/_distro_prepare/')"
-eval "\$(declare -f package_mutter | sed '1s/package_mutter/_distro_package_mutter/')"
-prepare() {
-  (_distro_prepare)
-  git -C "\$srcdir/mutter" apply --verbose "\$srcdir/${PATCH##*/}" ||
-    { touch "\$startdir/patch-failed"; return 1; }
-}
-package_mutter() {
-  _distro_package_mutter
-  provides+=($MARKER=$REVISION)
-}
-PKGBUILD
-}
-
-# Prints the path of the built package
-built_package() {
-  local packages=("$CACHE"/package/mutter-[0-9]*.pkg.tar.*)
-  [[ -f ${packages[0]} ]] || fail build "the build produced no package"
-  printf '%s\n' "${packages[0]}"
-}
-
-# Prints the packages needed for building that aren't installed yet
-missing_build_deps() {
-  local deps
-  mapfile -t deps < <(cd "$CACHE/package" && makepkg --printsrcinfo |
-    awk '$1 == "pkgname" { exit }
-         $1 ~ /^(make|check)?depends$/ { print $3 }')
-  pacman -T "${deps[@]}" || true
+  version=$(installed_version)
+  [[ -n $version ]] || die "Mutter is not installed"
+  # Each GNOME version has its own patch
+  PATCH=$HERE/patches/mutter-${version%%.*}.patch
+  readonly PATCH
+  [[ -f $PATCH ]] || patch_does_not_fit
 }
 
 install_build_deps() {
-  local missing before
+  local missing before status=0
   mapfile -t missing < <(missing_build_deps)
   (( ${#missing[@]} )) || return 0
   stage dependencies "Installing build tools temporarily"
-  before=$(pacman -Qq | sort)
-  as_root _root_install_deps "${missing[@]}" ||
-    fail_root $? dependencies "could not install the build tools, nothing was changed"
-  mapfile -t build_deps < <(comm -13 <(printf '%s\n' "$before") <(pacman -Qq | sort))
+  before=$(installed_packages)
+  as_root _root_install_deps "${missing[@]}" || status=$?
+  # Also after an error, some may have been installed
+  mapfile -t build_deps < <(comm -13 <(printf '%s\n' "$before") <(installed_packages))
+  (( status == 0 )) ||
+    fail_root "$status" dependencies "could not install the build tools"
 }
 
 # Also called when the build fails or is cancelled
@@ -167,84 +119,52 @@ cleanup() {
   fi
 }
 
-run_makepkg() {
-  # makepkg keeps its downloads in bare repositories, which Git refuses to use
-  # with safe.bareRepository=explicit. Allow it for this one call only.
-  local git_config="${GIT_CONFIG_PARAMETERS:+$GIT_CONFIG_PARAMETERS }'safe.bareRepository=all'"
-  # PKGDEST could be set in makepkg.conf, keep the result where we expect it
-  (cd "$CACHE/package" &&
-    GIT_CONFIG_PARAMETERS=$git_config PKGDEST=$CACHE/package makepkg "$@")
-}
-
 build() {
-  local tag
-  tag=$(packaging_tag)
-  stage download "Fetching the official packaging for Mutter $tag"
-  prepare_sources "$tag"
-  # Find out whether the patch fits before asking for a password
-  if ! run_makepkg --nobuild --nodeps; then
-    [[ ! -e $CACHE/package/patch-failed ]] ||
-      fail patch "the fix doesn't fit Mutter $tag yet, nothing was installed"
-    fail download "could not download or prepare the source code"
-  fi
+  stage download "Downloading the source code of Mutter $(installed_version)"
+  rm -rf "$CACHE"
+  mkdir -p "$CACHE"
+  fetch_sources
   [[ " $* " == *" --nodeps "* ]] || install_build_deps
   stage build "Building the patched package (this takes a few minutes)"
-  run_makepkg --noextract "$@" ||
-    fail build "the build failed, nothing was installed"
+  build_packages "$@" || fail build "the build failed, nothing was installed"
+  mapfile -t packages < <(built_packages)
+  (( ${#packages[@]} )) || fail build "the build produced no package"
 }
 
 # Runs the freshly built Mutter headless, before it replaces anything
 verify() {
-  local root=$CACHE/root
+  local root=$CACHE/root package
   stage test "Testing the patched Mutter before installing it"
   mkdir -p "$root"
-  bsdtar -xf "$(built_package)" -C "$root"
-  local libs=("$root"/usr/lib/mutter-[0-9]*)
-  LD_LIBRARY_PATH=$root/usr/lib:${libs[0]} \
+  for package in "${packages[@]}"; do
+    extract_package "$package" "$root"
+  done
+  local libs=("$root"/usr/lib*/mutter-[0-9]*/)
+  LD_LIBRARY_PATH=$(dirname "${libs[0]}"):${libs[0]} \
     "$HERE/tests/run.sh" "$root/usr/bin/mutter" ||
     fail test "the test failed, nothing was installed"
 }
 
-# Distribution updates replace the patched package. Never block those, just
-# tell the user about it.
-write_hook() {
-  install -Dm644 /dev/stdin "$HOOK" <<HOOK
-[Trigger]
-Operation = Install
-Operation = Upgrade
-Type = Package
-Target = mutter
-
-[Action]
-Description = Checking for the Mutter fractional scaling fix...
-When = PostTransaction
-Exec = /bin/sh -c 'pacman -T $MARKER >/dev/null || echo "The update replaced the fractional scaling fix. Install it again to keep it."'
-HOOK
-}
-
 ### Steps that run as root ###
 
-root_install_deps() { # PACKAGE...
-  pacman -S --noconfirm --needed --asdeps -- "$@"
-}
-
-root_remove_deps() { # PACKAGE...
-  pacman -Rn --noconfirm -- "$@"
-}
-
-root_install() { # PACKAGE_FILE [BUILD_DEP...]
-  pacman -U --noconfirm -- "$1"
-  write_hook
+root_install() { # PACKAGE_FILE... -- [BUILD_DEP...]
+  local files=()
+  while [[ $1 != -- ]]; do
+    files+=("$1")
+    shift
+  done
   shift
+  root_install_packages "${files[@]}"
+  root_mark_installed
   if (( $# )); then
     root_remove_deps "$@" || info "Still installed, no longer needed: $*"
   fi
 }
 
 root_remove() {
-  rm -f "$HOOK"
+  rm -f "$INSTALLED_MARK"
   if is_patched; then
-    pacman -S --noconfirm mutter
+    root_restore_packages
   fi
 }
 
@@ -256,15 +176,15 @@ cmd_install() {
   build
   verify
   stage install "Installing"
-  as_root _root_install "$(built_package)" "${build_deps[@]}" ||
+  as_root _root_install "${packages[@]}" -- "${build_deps[@]}" ||
     fail_root $? install "the package could not be installed"
   build_deps=()
   info "Done. Log out and back in to use it."
 }
 
 cmd_remove() {
-  if is_patched || [[ -e $HOOK ]]; then
-    check_lock
+  if is_patched || [[ -e $INSTALLED_MARK ]]; then
+    ! is_busy || fail busy "another package installation is running"
     stage remove "Restoring the original Mutter package"
     as_root _root_remove ||
       fail_root $? remove "the original could not be restored"
@@ -275,23 +195,33 @@ cmd_remove() {
   rm -rf "$CACHE"
 }
 
-cmd_status() {
-  if is_patched && ! is_up_to_date; then
-    info "An older version of the fix is installed, install it again to update"
+cmd_state() {
+  if [[ -z $DISTRO || -e /run/ostree-booted ]]; then
+    echo unsupported
   elif is_patched; then
-    info "The fix is installed ($(pacman -Q mutter))"
-  elif [[ -e $HOOK ]]; then
-    info "A Mutter update replaced the fix, install it again to keep it"
+    if is_up_to_date; then echo installed; else echo outdated; fi
+  elif [[ -e $INSTALLED_MARK ]]; then
+    echo replaced
   else
-    info "The fix is not installed ($(pacman -Q mutter))"
+    echo none
   fi
+}
+
+cmd_status() {
+  case $(cmd_state) in
+    installed) info "The fix is installed (Mutter $(installed_version))" ;;
+    outdated) info "An older version of the fix is installed, install it again to update" ;;
+    replaced) info "A Mutter update replaced the fix, install it again to keep it" ;;
+    none) info "The fix is not installed (Mutter $(installed_version))" ;;
+    unsupported) info "This system is not supported" ;;
+  esac
 }
 
 cmd_build() {
   check_system
   build "$@"
   verify
-  info "Package: $(built_package)"
+  info "Packages: ${packages[*]}"
 }
 
 menu() {
@@ -307,6 +237,13 @@ menu() {
   done
 }
 
+if [[ -n $DISTRO ]]; then
+  # shellcheck source=/dev/null
+  source "$HERE/distro/$DISTRO.sh"
+elif [[ ${1:-} != state ]]; then
+  fail unsupported "this needs an Arch-based distribution or Fedora"
+fi
+
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -319,6 +256,8 @@ case ${1:-menu} in
   install) cmd_install ;;
   remove) cmd_remove ;;
   status) cmd_status ;;
+  state) cmd_state ;;
+  busy) is_busy ;;
   build) shift; cmd_build "$@" ;;
   *) die "usage: ${0##*/} [install|remove|status|build]" ;;
 esac
