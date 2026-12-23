@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Adds the graphical app to the app grid of the current user, or removes it.
-# Also sets up two services: one corrects the size of X11 apps, the other tells
-# the user when a Mutter update has replaced the fix.
+# Also sets up two services: one corrects the size of X11 apps, the other updates
+# the app and tells the user when a Mutter update has replaced the fix.
 # This doesn't install or remove the fix itself.
 #
 # Usage: app-setup [install|uninstall]
@@ -17,6 +17,7 @@ readonly LAUNCHER=$DATA/applications/$APP_ID.desktop
 readonly SERVICE=mutter-fractional-fix-x11-scale.service
 readonly UNITS=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 readonly SERVICE_FILE=$UNITS/$SERVICE
+readonly CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/mutter-fractional-fix
 readonly UPDATE_CHECK=mutter-fractional-fix-update-check
 # Lets notifications open the app
 readonly DBUS_SERVICE=$DATA/dbus-1/services/$APP_ID.service
@@ -26,16 +27,42 @@ readonly ICON=$DATA/icons/hicolor/scalable/apps/$APP_ID.svg
 HERE=$(dirname "$(realpath "$0")")
 readonly HERE
 
+# Adds the launcher to the "System" folder of the app grid, or removes it
+system_folder() { # add|remove
+  python3 - "$1" "$APP_ID.desktop" <<'PYTHON' || echo "Couldn't change the app folder" >&2
+import sys
+from gi.repository import Gio
+
+action, app = sys.argv[1:]
+root = "org.gnome.desktop.app-folders"
+if Gio.SettingsSchemaSource.get_default().lookup(root, True):
+    folder = Gio.Settings.new_with_path(
+        f"{root}.folder", "/org/gnome/desktop/app-folders/folders/System/")
+    apps = folder.get_strv("apps")
+    exists = "System" in Gio.Settings.new(root).get_strv("folder-children")
+    if action == "add" and exists and apps and app not in apps:
+        folder.set_strv("apps", [*apps, app])
+    elif action == "remove" and app in apps:
+        folder.set_strv("apps", [name for name in apps if name != app])
+    Gio.Settings.sync()
+PYTHON
+}
+
 uninstall() {
   if [[ -e $SERVICE_FILE ]]; then
     "$HERE/app/x11_scale.py" disable
     rm -f "$SERVICE_FILE"
   fi
   if [[ -e $UNITS/$UPDATE_CHECK.path ]]; then
-    systemctl --user --quiet disable --now "$UPDATE_CHECK.path" "$UPDATE_CHECK.service"
-    rm -f "$UNITS/$UPDATE_CHECK".{path,service}
+    # One by one, other versions may not have all of them
+    local unit
+    for unit in "$UPDATE_CHECK".{path,timer,service}; do
+      systemctl --user --quiet disable --now "$unit" 2>/dev/null || true
+    done
+    rm -f "$UNITS/$UPDATE_CHECK".{path,timer,service}
   fi
   systemctl --user daemon-reload
+  system_folder remove
   rm -rf "$TARGET"
   rm -f "$LAUNCHER" "$ICON" "$DBUS_SERVICE"
 }
@@ -45,11 +72,21 @@ install_app() {
     echo "Already installed." >&2
     exit 1
   fi
-  uninstall
-  mkdir -p "$TARGET"
-  cp -r "$HERE"/{app,patches,tests,mutter-fractional-fix,app-setup,LICENSE} "$TARGET"
-  rm -rf "$TARGET/app/__pycache__"
+  # Keep the user's choice when updating
+  local correct_size=true
+  if [[ -e $SERVICE_FILE ]] && ! systemctl --user --quiet is-enabled "$SERVICE"; then
+    correct_size=false
+  fi
+  # Replace it in one step, the app may be running
+  rm -rf "$TARGET.new"
+  mkdir -p "$TARGET.new"
+  cp -r "$HERE"/{app,patches,tests,mutter-fractional-fix,app-setup,app-update,VERSION,LICENSE} \
+    "$TARGET.new"
+  rm -rf "$TARGET.new/app/__pycache__" "$TARGET"
+  mv "$TARGET.new" "$TARGET"
   install -Dm644 "$HERE/app/icon.svg" "$ICON"
+  # Only once, the user may have moved it elsewhere since then
+  [[ -e $LAUNCHER ]] || system_folder add
   install -Dm644 /dev/stdin "$LAUNCHER" <<DESKTOP
 [Desktop Entry]
 Type=Application
@@ -84,12 +121,21 @@ Exec="$TARGET/app/main.py" --gapplication-service
 DBUS
   install -Dm644 /dev/stdin "$UNITS/$UPDATE_CHECK.service" <<UNIT
 [Unit]
-Description=Tell the user if a Mutter update replaced the scaling fix
+Description=Update the scaling fix app and check whether the fix is in place
 After=graphical-session.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/gapplication action $APP_ID check-update
+ExecStart="$TARGET/app-update" background
+UNIT
+  install -Dm644 /dev/stdin "$UNITS/$UPDATE_CHECK.timer" <<UNIT
+[Unit]
+Description=Check for updates of the scaling fix after login and daily
+PartOf=graphical-session.target
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=1d
 
 [Install]
 WantedBy=graphical-session.target
@@ -106,15 +152,17 @@ PathChanged=/usr/bin/mutter
 WantedBy=graphical-session.target
 UNIT
   systemctl --user daemon-reload
-  systemctl --user --quiet enable "$UPDATE_CHECK.service"
-  systemctl --user --quiet enable --now "$UPDATE_CHECK.path"
+  systemctl --user --quiet enable --now "$UPDATE_CHECK".{path,timer}
   gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
     --method org.freedesktop.DBus.ReloadConfig >/dev/null
-  "$TARGET/app/x11_scale.py" enable
+  if $correct_size; then
+    systemctl --user --quiet enable "$SERVICE"
+    systemctl --user restart "$SERVICE"
+  fi
 }
 
 case ${1:-install} in
   install) install_app; echo "Installed. \"Scaling Fix\" is in your app grid now." ;;
-  uninstall) uninstall; rm -rf "$STATE"; echo "Removed." ;;
+  uninstall) uninstall; rm -rf "$STATE" "$CONFIG"; echo "Removed." ;;
   *) echo "usage: ${0##*/} [install|uninstall]" >&2; exit 1 ;;
 esac

@@ -1,0 +1,59 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Keeps the installed app up to date with the newest release. Never touches
+# Mutter: if a release changes the fix, the app asks the user to update it.
+#
+# Usage: app-update [now|background]
+#   now         update, even if automatic updates are turned off
+#   background  called by a systemd timer and after Mutter updates; also lets the
+#               app notify the user about the fix
+
+set -euo pipefail
+
+readonly REPO=${MUTTER_FRACTIONAL_FIX_REPO:-https://github.com/Pixel-Test/mutter-fractional-fix}
+readonly APP_ID=io.github.MutterFractionalFix
+readonly DISABLED=${XDG_CONFIG_HOME:-$HOME/.config}/mutter-fractional-fix/no-automatic-updates
+
+HERE=$(dirname "$(realpath "$0")")
+readonly HERE
+
+newest_tag() {
+  GIT_TERMINAL_PROMPT=0 timeout 60 git ls-remote --tags --refs "$REPO" 'v*' |
+    sed -nE 's|.*refs/tags/(v[0-9]+(\.[0-9]+)*)$|\1|p' | sort -V | tail -1
+}
+
+update() {
+  local installed tag
+  installed=$(<"$HERE/VERSION")
+  tag=$(newest_tag) || { echo "Cannot reach $REPO" >&2; return 1; }
+  if [[ -z $tag || $(printf '%s\n' "$installed" "${tag#v}" | sort -V | tail -1) == "$installed" ]]; then
+    echo "Version $installed is the newest"
+    return 0
+  fi
+  # Don't replace files that are being used to build the fix
+  if pgrep -f "$HERE/mutter-fractional-fix (install|remove|build)" >/dev/null; then
+    echo "The fix is being installed, trying again later" >&2
+    return 1
+  fi
+
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  GIT_TERMINAL_PROMPT=0 timeout 300 git -c advice.detachedHead=false \
+    clone --quiet --depth 1 --branch "$tag" "$REPO" "$work/source" || return 1
+  if [[ $(<"$work/source/VERSION") != "${tag#v}" ]]; then
+    echo "Release $tag contains a different version, ignoring it" >&2
+    return 1
+  fi
+  "$work/source/app-setup" install
+  echo "Updated from $installed to ${tag#v}"
+}
+
+case ${1:-now} in
+  now) update ;;
+  background)
+    [[ -e $DISABLED ]] || update || true
+    gapplication action "$APP_ID" check-update
+    ;;
+  *) echo "usage: ${0##*/} [now|background]" >&2; exit 1 ;;
+esac

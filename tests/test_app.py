@@ -294,17 +294,41 @@ class FakeScaleService:
         self.enabled = False
 
 
+class FakeUpdates:
+    def __init__(self):
+        self.automatic = True
+        self.restart_needed = False
+        self.restarted = False
+
+    def is_restart_needed(self):
+        return self.restart_needed
+
+    def is_automatic(self):
+        return self.automatic
+
+    def set_automatic(self, automatic):
+        self.automatic = automatic
+
+    def update(self, on_finished):
+        self.restart_needed = True
+        on_finished(True)
+
+    def restart(self):
+        self.restarted = True
+
+
 class WindowTest(unittest.TestCase):
     def open(self, state, *displays):
         self.snapshot = Snapshot(state, list(displays))
         self.scale_service = FakeScaleService()
+        self.updates = FakeUpdates()
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.log_file = Path(directory.name, "state", "last.log")
         window = Window(read_snapshot=lambda: self.snapshot,
                         worker_class=FakeWorker,
                         scale_service=self.scale_service,
-                        log_file=self.log_file)
+                        log_file=self.log_file, app_updates=self.updates)
         window.present()
         self.addCleanup(window.destroy)
         iterate(0.2)
@@ -339,6 +363,19 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(self.scale_service.enabled)
         row.set_active(True)
         self.assertTrue(self.scale_service.enabled)
+
+    def test_app_updates(self):
+        window = self.open(State.INSTALLED, RIGHT)
+        window.set_default_size(560, 900)
+        row = window._displays.get_last_child().get_row(1)
+        row.set_active(False)
+        self.assertFalse(self.updates.automatic)
+        self.assertFalse(window._restart_banner.get_revealed())
+        window.lookup_action("update-app").activate(None)
+        self.assertTrue(window._restart_banner.get_revealed())
+        screenshot(window, "app-updated")
+        window._restart_banner.emit("button-clicked")
+        self.assertTrue(self.updates.restarted)
 
     def test_install(self):
         window = self.open(State.NOT_INSTALLED, WRONG)
@@ -404,6 +441,10 @@ class ApplicationTest(unittest.TestCase):
                 lock.unlink()
                 iterate(4, until=lambda: sent)
                 self.assertEqual(sent, ["update"])
+                state = State.OUTDATED
+                app._check_update()
+                self.assertEqual(sent, ["update", "update"])
+                sent.pop()
                 state = State.INSTALLED
                 app._check_update()
                 self.assertEqual(sent, ["update", "-update"])

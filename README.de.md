@@ -14,12 +14,20 @@ Benötigt eine Arch-basierte Distribution, GNOME unter Wayland und `base-devel`.
 ### App
 
 ```bash
-./app-setup install     # fügt „Skalierungs-Fix“ zur App-Übersicht hinzu
+curl -fsSL https://raw.githubusercontent.com/Pixel-Test/mutter-fractional-fix/main/install.sh | bash
 ```
 
+Das fügt „Skalierungs-Fix“ zur App-Übersicht hinzu und ändert nur Dateien in
+deinem persönlichen Ordner. Aus einer Kopie dieses Projekts heraus macht
+`./app-setup install` dasselbe.
+
 Sie zeigt deine Bildschirme, deren Skalierung und was Spiele sehen, und
-installiert oder entfernt den Fix per Klick. `./app-setup uninstall` oder das Menü
-der App entfernt die App wieder.
+installiert oder entfernt den Fix per Klick. Das Menü der App oder
+`./app-setup uninstall` entfernt die App wieder.
+
+Die App aktualisiert sich nach der Anmeldung und einmal am Tag selbst aus den
+Veröffentlichungen dieses Projekts. Das lässt sich in der App ausschalten. Ändert
+eine neue Version den Fix selbst, fragt sie dich vorher.
 
 ### Terminal
 

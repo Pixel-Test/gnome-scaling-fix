@@ -7,6 +7,7 @@ from pathlib import Path
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 import system
+import updates
 import x11_scale
 from display_card import DisplayCard
 from system import Snapshot, State
@@ -50,7 +51,8 @@ ERROR_TEXT = {
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, application=None, read_snapshot=system.read_snapshot,
-                 worker_class=Worker, scale_service=x11_scale, log_file=LOG_FILE):
+                 worker_class=Worker, scale_service=x11_scale, log_file=LOG_FILE,
+                 app_updates=updates):
         super().__init__(application=application, title=_("Scaling Fix"),
                          default_width=560, default_height=760,
                          width_request=360, height_request=400)
@@ -59,18 +61,27 @@ class Window(Adw.ApplicationWindow):
         self._scale_service = scale_service
         self._worker = None
         self._log_file = log_file
+        self._app_updates = app_updates
 
         self._stack = Gtk.Stack(
             transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
         self._stack.add_named(self._build_overview(), "overview")
         self._stack.add_named(self._build_progress(), "progress")
 
-        view = Adw.ToolbarView(content=self._stack)
+        self._toasts = Adw.ToastOverlay(child=self._stack)
+        self._restart_banner = Adw.Banner(
+            title=_("A new version of this app was installed"),
+            button_label=_("Restart"))
+        self._restart_banner.connect("button-clicked", self._on_restart_clicked)
+
+        view = Adw.ToolbarView(content=self._toasts)
         view.add_top_bar(self._build_header())
+        view.add_top_bar(self._restart_banner)
         self.set_content(view)
 
         self._add_action("refresh", self.refresh)
         self._add_action("show-log", self._show_log)
+        self._add_action("update-app", self._update_app)
         self.connect("close-request", self._on_close_request)
         self.refresh()
 
@@ -85,6 +96,7 @@ class Window(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append(_("Refresh"), "win.refresh")
         menu.append(_("Show Log"), "win.show-log")
+        menu.append(_("Check for App Updates"), "win.update-app")
         section = Gio.Menu()
         section.append(_("Uninstall This App…"), "app.uninstall")
         section.append(_("About"), "app.about")
@@ -150,6 +162,7 @@ class Window(Adw.ApplicationWindow):
     def refresh(self) -> None:
         if self._worker:
             return
+        self._restart_banner.set_revealed(self._app_updates.is_restart_needed())
         snapshot = self._read_snapshot()
         self._show_state(snapshot)
 
@@ -161,27 +174,56 @@ class Window(Adw.ApplicationWindow):
             label = Gtk.Label(label=_("No display information available"))
             label.add_css_class("dimmed")
             self._displays.append(label)
-        if (snapshot.state is not State.UNSUPPORTED and
-                self._scale_service.is_available()):
+        if snapshot.state is not State.UNSUPPORTED:
             self._displays.append(self._build_options())
         self._stack.set_visible_child_name("overview")
 
     def _build_options(self) -> Gtk.Widget:
+        group = Adw.PreferencesGroup()
+        if self._scale_service.is_available():
+            group.add(self._build_scale_row())
+        row = Adw.SwitchRow(
+            title=_("Update This App Automatically"),
+            subtitle=_("Gets new versions from GitHub. The fix itself is only "
+                       "changed when you confirm it."),
+            active=self._app_updates.is_automatic())
+        row.connect("notify::active", lambda row, _property:
+                    self._app_updates.set_automatic(row.get_active()))
+        group.add(row)
+        return group
+
+    def _build_scale_row(self) -> Gtk.Widget:
         row = Adw.SwitchRow(
             title=_("Correct the Size of X11 Apps"),
             subtitle=_("For Steam and others that look too small. Restart them "
                        "after changing this."),
             active=self._scale_service.is_enabled())
         row.connect("notify::active", self._on_scale_switched)
-        group = Adw.PreferencesGroup()
-        group.add(row)
-        return group
+        return row
 
     def _on_scale_switched(self, row, _property) -> None:
         if row.get_active():
             self._scale_service.enable()
         else:
             self._scale_service.disable()
+
+    def _update_app(self) -> None:
+        def on_finished(success: bool) -> None:
+            self.refresh()
+            if not success:
+                text = _("Couldn't get updates, try again later")
+            elif self._app_updates.is_restart_needed():
+                return  # the banner says it
+            else:
+                text = _("You have the newest version")
+            self._toasts.add_toast(Adw.Toast(title=text))
+
+        self._app_updates.update(on_finished)
+
+    def _on_restart_clicked(self, _banner) -> None:
+        if not self.is_busy:
+            self._app_updates.restart()
+            self.close()
 
     def _show_state(self, snapshot: Snapshot) -> None:
         self._second_button.set_visible(snapshot.state is State.REPLACED)

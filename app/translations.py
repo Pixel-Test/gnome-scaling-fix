@@ -75,6 +75,22 @@ GERMAN = {
     "this.":
         "Für Steam und andere, die zu klein aussehen. Starte sie nach einer "
         "Änderung neu.",
+    # Updates of the app
+    "Update This App Automatically": "Diese App automatisch aktualisieren",
+    "Gets new versions from GitHub. The fix itself is only changed when you "
+    "confirm it.":
+        "Holt neue Versionen von GitHub. Der Fix selbst wird nur geändert, wenn "
+        "du es bestätigst.",
+    "Check for App Updates": "Nach App-Updates suchen",
+    "A new version of this app was installed":
+        "Eine neue Version dieser App wurde installiert",
+    "Restart": "Neu starten",
+    "Couldn't get updates, try again later":
+        "Updates konnten nicht geladen werden, versuch es später noch einmal",
+    "You have the newest version": "Du hast die neueste Version",
+    "There is a newer version of the scaling fix. Click here to install it.":
+        "Es gibt eine neuere Version des Skalierungs-Fixes. Klick hier, um sie "
+        "zu installieren.",
     # Progress
     "Installing": "Wird installiert",
     "Removing": "Wird entfernt",

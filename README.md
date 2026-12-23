@@ -27,12 +27,19 @@ Requires an Arch-based distribution, GNOME on Wayland and `base-devel`.
 ### App
 
 ```bash
-./app-setup install     # adds "Scaling Fix" to your app grid
+curl -fsSL https://raw.githubusercontent.com/Pixel-Test/mutter-fractional-fix/main/install.sh | bash
 ```
 
+This adds "Scaling Fix" to your app grid and only changes files in your home
+folder. From a copy of this repository, `./app-setup install` does the same.
+
 It shows your displays, their scale and what games see, and installs or removes
-the fix with a click. `./app-setup uninstall`, or the app's menu, removes the app
+the fix with a click. The app's menu, or `./app-setup uninstall`, removes the app
 again.
+
+The app updates itself from the releases of this repository, after login and once
+a day. You can turn that off in the app. If a new version changes the fix itself,
+it asks you first.
 
 ### Terminal
 

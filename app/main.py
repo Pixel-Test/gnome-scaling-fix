@@ -14,6 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 import system
+import updates
 from system import State
 from translations import _
 from window import Window
@@ -67,12 +68,18 @@ class Application(Adw.Application):
             return
         if self._window and self._window.is_busy:
             return
-        if system.read_state() is not State.REPLACED:
+        state = system.read_state()
+        if state is State.REPLACED:
+            notification = Gio.Notification.new(_("Mutter Was Updated"))
+            notification.set_body(_("The update replaced the scaling fix. Click "
+                                    "here to add it again."))
+        elif state is State.OUTDATED:
+            notification = Gio.Notification.new(_("Update Available"))
+            notification.set_body(_("There is a newer version of the scaling "
+                                    "fix. Click here to install it."))
+        else:
             self.withdraw_notification("update")
             return
-        notification = Gio.Notification.new(_("Mutter Was Updated"))
-        notification.set_body(_("The update replaced the scaling fix. Click "
-                                "here to add it again."))
         self.send_notification("update", notification)
 
     def _continue_check(self, seconds_left):
@@ -83,7 +90,8 @@ class Application(Adw.Application):
     def _show_about(self):
         Adw.AboutDialog(
             application_name=_("Scaling Fix"), application_icon=APP_ID,
-            version="1.1", license_type=Gtk.License.GPL_2_0,
+            version=updates.RUNNING_VERSION,
+            website="https://github.com/Pixel-Test/mutter-fractional-fix", license_type=Gtk.License.GPL_2_0,
             comments=_("Unofficial fix for fractional scaling of X11 apps in "
                        "GNOME")).present(self._window)
 
