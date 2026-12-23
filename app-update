@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-readonly REPO=${MUTTER_FRACTIONAL_FIX_REPO:-https://github.com/Pixel-Test/mutter-fractional-fix}
+readonly REPO=${MUTTER_FRACTIONAL_FIX_REPO:-https://github.com/Pixel-Test/gnome-scaling-fix}
 readonly APP_ID=io.github.MutterFractionalFix
 readonly DISABLED=${XDG_CONFIG_HOME:-$HOME/.config}/mutter-fractional-fix/no-automatic-updates
 

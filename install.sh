@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Downloads the newest release and adds the app to your app grid:
-#   curl -fsSL https://raw.githubusercontent.com/Pixel-Test/mutter-fractional-fix/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Pixel-Test/gnome-scaling-fix/main/install.sh | bash
 #
 # Only changes files in your home folder. The fix itself is installed in the app.
 
 set -euo pipefail
 
-REPO=${MUTTER_FRACTIONAL_FIX_REPO:-https://github.com/Pixel-Test/mutter-fractional-fix}
+REPO=${MUTTER_FRACTIONAL_FIX_REPO:-https://github.com/Pixel-Test/gnome-scaling-fix}
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 

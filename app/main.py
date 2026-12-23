@@ -91,7 +91,7 @@ class Application(Adw.Application):
         Adw.AboutDialog(
             application_name=_("Scaling Fix"), application_icon=APP_ID,
             version=updates.RUNNING_VERSION,
-            website="https://github.com/Pixel-Test/mutter-fractional-fix", license_type=Gtk.License.GPL_2_0,
+            website="https://github.com/Pixel-Test/gnome-scaling-fix", license_type=Gtk.License.GPL_2_0,
             comments=_("Unofficial fix for fractional scaling of X11 apps in "
                        "GNOME")).present(self._window)
 

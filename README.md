@@ -1,4 +1,4 @@
-# Mutter fractional scaling fix for X11 games
+# GNOME Scaling Fix: real resolution for X11 games
 
 [Deutsch](README.de.md)
 
@@ -27,7 +27,7 @@ Requires an Arch-based distribution, GNOME on Wayland and `base-devel`.
 ### App
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Pixel-Test/mutter-fractional-fix/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Pixel-Test/gnome-scaling-fix/main/install.sh | bash
 ```
 
 This adds "Scaling Fix" to your app grid and only changes files in your home

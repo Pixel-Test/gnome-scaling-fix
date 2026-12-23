@@ -1,4 +1,4 @@
-# Mutter-Fix: krumme Skalierung bei X11-Spielen
+# GNOME Scaling Fix: echte Auflösung für X11-Spiele
 
 [English](README.md)
 
@@ -14,7 +14,7 @@ Benötigt eine Arch-basierte Distribution, GNOME unter Wayland und `base-devel`.
 ### App
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Pixel-Test/mutter-fractional-fix/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Pixel-Test/gnome-scaling-fix/main/install.sh | bash
 ```
 
 Das fügt „Skalierungs-Fix“ zur App-Übersicht hinzu und ändert nur Dateien in
