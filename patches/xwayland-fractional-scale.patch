@@ -1,0 +1,887 @@
+xwayland: Use the exact monitor scale instead of rounding it
+
+With a fractional monitor scale, the Xwayland coordinate space was scaled by
+the next higher integer. At 133 % on a 3840x2160 monitor, X11 clients saw a
+5760x3240 screen: games rendered 2.25 times as many pixels as the monitor has,
+only for the result to be scaled down again.
+
+Use the exact scale, so that X11 clients see the real monitor resolution.
+Integer scales behave as before.
+
+Growing sizes in both directions doesn't round trip with a fractional scale, so
+round to nearest when converting between stage and protocol coordinates.
+
+The UI scale advertised to X11 toolkits remains an integer, since they don't
+support anything else.
+
+Also align X11 windows to physical pixels, as is already done for Wayland ones.
+Their logical position and size are rounded, so with a fractional scale they
+would be drawn between pixels and look blurry.
+
+diff --git a/data/org.gnome.mutter.wayland.gschema.xml.in b/data/org.gnome.mutter.wayland.gschema.xml.in
+index c4dde1d..509ed88 100644
+--- a/data/org.gnome.mutter.wayland.gschema.xml.in
++++ b/data/org.gnome.mutter.wayland.gschema.xml.in
+@@ -156,8 +156,9 @@
+         Scale the Xwayland coordinate space according to this factor. This will
+         affect what scale HiDPI capable X11 clients will present themselves as,
+         and how the compositor scales X11 client windows. Setting the scale to 0
+-        means the scale will be automatically calculated. The scale will as of
+-        now be rounded to the closest integer.
++        means the scale will be automatically calculated from the highest
++        monitor scale. Fractional scales are supported, scales below 1 are
++        treated as 1.
+       </description>
+     </key>
+ 
+diff --git a/src/compositor/meta-buffer-scale.h b/src/compositor/meta-buffer-scale.h
+new file mode 100644
+index 0000000..3c88202
+--- /dev/null
++++ b/src/compositor/meta-buffer-scale.h
+@@ -0,0 +1,32 @@
++/*
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ *
++ * Helpers for buffer scales that are not necessarily integers, as used by
++ * Xwayland surfaces when the monitor scale is fractional.
++ */
++
++#pragma once
++
++#include <glib.h>
++#include <math.h>
++
++static inline gboolean
++meta_is_fractional_scale (float scale)
++{
++  return !G_APPROX_VALUE (scale, roundf (scale), 0.001f);
++}
++
++/* Must round exactly like the Xwayland window geometry conversion, otherwise
++ * the surface and the window disagree about the size. */
++static inline int
++meta_unscale_buffer_size (int   size,
++                          float scale)
++{
++  if (size <= 0)
++    return 0;
++
++  if (!meta_is_fractional_scale (scale))
++    return size / (int) roundf (scale);
++
++  return MAX (1, (int) roundf (size * (1.0f / scale)));
++}
+diff --git a/src/compositor/meta-shaped-texture-private.h b/src/compositor/meta-shaped-texture-private.h
+index 5cd10f5..51a7551 100644
+--- a/src/compositor/meta-shaped-texture-private.h
++++ b/src/compositor/meta-shaped-texture-private.h
+@@ -54,7 +54,7 @@ void meta_shaped_texture_set_viewport_dst_size (MetaShapedTexture *stex,
+                                                 int                dst_height);
+ void meta_shaped_texture_reset_viewport_dst_size (MetaShapedTexture *stex);
+ void meta_shaped_texture_set_buffer_scale (MetaShapedTexture *stex,
+-                                           int                buffer_scale);
++                                           float              buffer_scale);
+ 
+ gboolean meta_shaped_texture_update_area (MetaShapedTexture  *stex,
+                                           const MtkRectangle *area,
+diff --git a/src/compositor/meta-shaped-texture.c b/src/compositor/meta-shaped-texture.c
+index f9153d7..2787e93 100644
+--- a/src/compositor/meta-shaped-texture.c
++++ b/src/compositor/meta-shaped-texture.c
+@@ -34,6 +34,7 @@
+ 
+ #include "config.h"
+ 
++#include "compositor/meta-buffer-scale.h"
+ #include "compositor/meta-multi-texture-format-private.h"
+ #include "compositor/meta-shaped-texture-private.h"
+ #include "core/boxes-private.h"
+@@ -117,7 +118,7 @@ struct _MetaShapedTexture
+   int fallback_width, fallback_height;
+   int dst_width, dst_height;
+ 
+-  int buffer_scale;
++  float buffer_scale;
+ 
+   guint create_mipmaps : 1;
+ 
+@@ -239,7 +240,7 @@ meta_shaped_texture_init (MetaShapedTexture *stex)
+ static void
+ update_size (MetaShapedTexture *stex)
+ {
+-  int buffer_scale = stex->buffer_scale;
++  float buffer_scale = stex->buffer_scale;
+   int dst_width;
+   int dst_height;
+ 
+@@ -259,26 +260,26 @@ update_size (MetaShapedTexture *stex)
+         {
+           if (stex->texture)
+             {
+-              dst_width = stex->tex_height / buffer_scale;
+-              dst_height = stex->tex_width / buffer_scale;
++              dst_width = meta_unscale_buffer_size (stex->tex_height, buffer_scale);
++              dst_height = meta_unscale_buffer_size (stex->tex_width, buffer_scale);
+             }
+           else
+             {
+-              dst_width = stex->fallback_height / buffer_scale;
+-              dst_height = stex->fallback_width / buffer_scale;
++              dst_width = meta_unscale_buffer_size (stex->fallback_height, buffer_scale);
++              dst_height = meta_unscale_buffer_size (stex->fallback_width, buffer_scale);
+             }
+         }
+       else
+         {
+           if (stex->texture)
+             {
+-              dst_width = stex->tex_width / buffer_scale;
+-              dst_height = stex->tex_height / buffer_scale;
++              dst_width = meta_unscale_buffer_size (stex->tex_width, buffer_scale);
++              dst_height = meta_unscale_buffer_size (stex->tex_height, buffer_scale);
+             }
+           else
+             {
+-              dst_width = stex->fallback_width / buffer_scale;
+-              dst_height = stex->fallback_height / buffer_scale;
++              dst_width = meta_unscale_buffer_size (stex->fallback_width, buffer_scale);
++              dst_height = meta_unscale_buffer_size (stex->fallback_height, buffer_scale);
+             }
+         }
+     }
+@@ -1145,13 +1146,13 @@ meta_shaped_texture_update_area (MetaShapedTexture  *stex,
+ 
+   if (mtk_monitor_transform_is_rotated (stex->transform))
+     {
+-      scaled_and_transformed_width = stex->tex_height / stex->buffer_scale;
+-      scaled_and_transformed_height = stex->tex_width / stex->buffer_scale;
++      scaled_and_transformed_width = meta_unscale_buffer_size (stex->tex_height, stex->buffer_scale);
++      scaled_and_transformed_height = meta_unscale_buffer_size (stex->tex_width, stex->buffer_scale);
+     }
+   else
+     {
+-      scaled_and_transformed_width = stex->tex_width / stex->buffer_scale;
+-      scaled_and_transformed_height = stex->tex_height / stex->buffer_scale;
++      scaled_and_transformed_width = meta_unscale_buffer_size (stex->tex_width, stex->buffer_scale);
++      scaled_and_transformed_height = meta_unscale_buffer_size (stex->tex_height, stex->buffer_scale);
+     }
+   inverted_transform = mtk_monitor_transform_invert (stex->transform);
+   mtk_rectangle_transform (clip,
+@@ -1553,12 +1554,21 @@ meta_shaped_texture_paint_to_bitmap (MetaShapedTexture *stex,
+                                     image_clip))
+         return NULL;
+ 
+-      *image_clip = (MtkRectangle) {
+-        .x = image_clip->x * stex->buffer_scale,
+-        .y = image_clip->y * stex->buffer_scale,
+-        .width = image_clip->width * stex->buffer_scale,
+-        .height = image_clip->height * stex->buffer_scale,
+-      };
++      mtk_rectangle_scale_double (image_clip,
++                                  stex->buffer_scale,
++                                  MTK_ROUNDING_STRATEGY_GROW,
++                                  image_clip);
++
++      if (meta_is_fractional_scale (stex->buffer_scale))
++        {
++          /* Growing may have ended up outside of the texture */
++          dst_rect = (MtkRectangle) {
++            .width = stex->tex_width,
++            .height = stex->tex_height,
++          };
++          if (!mtk_rectangle_intersect (&dst_rect, image_clip, image_clip))
++            return NULL;
++        }
+     }
+ 
+   /* We know that we only have 1 plane at this point */
+@@ -1621,7 +1631,7 @@ meta_shaped_texture_new (ClutterContext    *clutter_context,
+  */
+ void
+ meta_shaped_texture_set_buffer_scale (MetaShapedTexture *stex,
+-                                      int                buffer_scale)
++                                      float              buffer_scale)
+ {
+   g_return_if_fail (META_IS_SHAPED_TEXTURE (stex));
+ 
+diff --git a/src/compositor/meta-surface-actor-wayland.c b/src/compositor/meta-surface-actor-wayland.c
+index 129783b..12f9e48 100644
+--- a/src/compositor/meta-surface-actor-wayland.c
++++ b/src/compositor/meta-surface-actor-wayland.c
+@@ -30,6 +30,7 @@
+ #include "backends/meta-logical-monitor-private.h"
+ #include "backends/meta-screen-cast-window.h"
+ #include "compositor/compositor-private.h"
++#include "compositor/meta-multi-texture-format-private.h"
+ #include "compositor/meta-shaped-texture-private.h"
+ #include "compositor/meta-window-actor-private.h"
+ #include "wayland/meta-wayland-buffer.h"
+@@ -37,11 +38,19 @@
+ #include "wayland/meta-wayland-subsurface.h"
+ #include "wayland/meta-window-wayland.h"
+ 
++#ifdef HAVE_XWAYLAND
++#include "wayland/meta-window-xwayland.h"
++#endif
++
+ struct _MetaSurfaceActorWayland
+ {
+   MetaSurfaceActor parent;
+ 
+   MetaWaylandSurface *surface;
++
++  /* The buffer size that the transform of Xwayland surfaces is based on */
++  int buffer_width;
++  int buffer_height;
+ };
+ 
+ G_DEFINE_TYPE (MetaSurfaceActorWayland,
+@@ -152,6 +161,57 @@ meta_surface_actor_wayland_is_view_primary (MetaSurfaceActor *actor,
+   return current_primary_view == stage_view;
+ }
+ 
++#ifdef HAVE_XWAYLAND
++/* Xwayland windows can have any size in physical pixels, but their logical size
++ * is rounded. Returns the size at which every buffer pixel covers exactly one
++ * physical pixel, if the surface isn't meant to be scaled.
++ */
++static void
++get_xwayland_physical_size (MetaSurfaceActorWayland *self,
++                            float                    scale,
++                            float                   *width,
++                            float                   *height)
++{
++  MetaShapedTexture *stex =
++    meta_surface_actor_get_texture (META_SURFACE_ACTOR (self));
++  MetaMultiTexture *texture = meta_shaped_texture_get_texture (stex);
++  MetaWaylandSurface *surface = self->surface;
++
++  if (texture &&
++      !surface->viewport.has_src_rect &&
++      !surface->viewport.has_dst_size &&
++      surface->buffer_transform == MTK_MONITOR_TRANSFORM_NORMAL &&
++      G_APPROX_VALUE (surface->applied_state.scale, scale, 0.001f))
++    {
++      *width = meta_multi_texture_get_width (texture);
++      *height = meta_multi_texture_get_height (texture);
++    }
++  else
++    {
++      *width = roundf (*width * scale);
++      *height = roundf (*height * scale);
++    }
++}
++
++/* The buffer size can change without affecting the rounded logical size */
++void
++meta_surface_actor_wayland_sync_buffer_size (MetaSurfaceActorWayland *self)
++{
++  MetaShapedTexture *stex =
++    meta_surface_actor_get_texture (META_SURFACE_ACTOR (self));
++  MetaMultiTexture *texture = meta_shaped_texture_get_texture (stex);
++  int width = texture ? meta_multi_texture_get_width (texture) : 0;
++  int height = texture ? meta_multi_texture_get_height (texture) : 0;
++
++  if (self->buffer_width == width && self->buffer_height == height)
++    return;
++
++  self->buffer_width = width;
++  self->buffer_height = height;
++  clutter_actor_invalidate_transform (CLUTTER_ACTOR (self));
++}
++#endif /* HAVE_XWAYLAND */
++
+ static void
+ meta_surface_actor_wayland_apply_transform (ClutterActor      *actor,
+                                             graphene_matrix_t *matrix)
+@@ -182,7 +242,11 @@ meta_surface_actor_wayland_apply_transform (ClutterActor      *actor,
+   if (!window)
+     goto out;
+ 
+-  if (!META_IS_WINDOW_WAYLAND (window))
++  if (!META_IS_WINDOW_WAYLAND (window)
++#ifdef HAVE_XWAYLAND
++      && !META_IS_WINDOW_XWAYLAND (window)
++#endif
++     )
+     goto out;
+ 
+   logical_monitor = meta_window_get_highest_scale_monitor (window);
+@@ -199,6 +263,32 @@ meta_surface_actor_wayland_apply_transform (ClutterActor      *actor,
+   if (actor_width == 0.0 || actor_height == 0.0)
+     goto out;
+ 
++#ifdef HAVE_XWAYLAND
++  if (META_IS_WINDOW_XWAYLAND (window))
++    {
++      ClutterActor *parent = clutter_actor_get_parent (actor);
++      MtkRectangle monitor_rect;
++      float rel_x, rel_y;
++
++      if (!parent)
++        goto out;
++
++      /* There is no surface container that aligns the position */
++      monitor_rect = meta_logical_monitor_get_layout (logical_monitor);
++      rel_x = clutter_actor_get_x (parent) + allocation->x1 - monitor_rect.x;
++      rel_y = clutter_actor_get_y (parent) + allocation->y1 - monitor_rect.y;
++      adj_actor_x = allocation->x1 + roundf (rel_x * scale) / scale - rel_x;
++      adj_actor_y = allocation->y1 + roundf (rel_y * scale) / scale - rel_y;
++
++      adj_actor_width = actor_width;
++      adj_actor_height = actor_height;
++      get_xwayland_physical_size (self, scale,
++                                  &adj_actor_width, &adj_actor_height);
++      adj_actor_width /= scale;
++      adj_actor_height /= scale;
++    }
++  else
++#endif
+   /* We rely on MetaSurfaceActorContainerWayland to ensure that the toplevel
+    * surface on-display position is aligned to the physical pixel boundary.
+    */
+diff --git a/src/compositor/meta-surface-actor-wayland.h b/src/compositor/meta-surface-actor-wayland.h
+index 50c070a..ef6050b 100644
+--- a/src/compositor/meta-surface-actor-wayland.h
++++ b/src/compositor/meta-surface-actor-wayland.h
+@@ -45,4 +45,8 @@ MetaWaylandSurface * meta_surface_actor_wayland_get_surface (MetaSurfaceActorWay
+ gboolean meta_surface_actor_wayland_is_view_primary (MetaSurfaceActor *actor,
+                                                      ClutterStageView *stage_view);
+ 
++#ifdef HAVE_XWAYLAND
++void meta_surface_actor_wayland_sync_buffer_size (MetaSurfaceActorWayland *self);
++#endif
++
+ G_END_DECLS
+diff --git a/src/compositor/meta-window-actor-x11.c b/src/compositor/meta-window-actor-x11.c
+index 9e16b26..b7b303e 100644
+--- a/src/compositor/meta-window-actor-x11.c
++++ b/src/compositor/meta-window-actor-x11.c
+@@ -1347,6 +1347,11 @@ meta_window_actor_x11_is_single_surface_actor (MetaWindowActor *actor)
+ static void
+ meta_window_actor_x11_sync_geometry (MetaWindowActor *actor)
+ {
++  MetaSurfaceActor *surface_actor = meta_window_actor_get_surface (actor);
++
++  /* The surface is aligned to physical pixels, depending on our position */
++  if (surface_actor)
++    clutter_actor_invalidate_transform (CLUTTER_ACTOR (surface_actor));
+ }
+ 
+ static void
+@@ -1365,6 +1370,11 @@ meta_window_actor_x11_constructed (GObject *object)
+ 
+   G_OBJECT_CLASS (meta_window_actor_x11_parent_class)->constructed (object);
+ 
++  g_signal_connect_object (window, "highest-scale-monitor-changed",
++                           G_CALLBACK (meta_window_actor_x11_sync_geometry),
++                           actor,
++                           G_CONNECT_SWAPPED);
++
+   /* If a window doesn't start off with updates frozen, we should
+    * we should send a _NET_WM_FRAME_DRAWN immediately after the first drawn.
+    */
+diff --git a/src/wayland/meta-cursor-wayland.c b/src/wayland/meta-cursor-wayland.c
+index 72278e2..0b63b6c 100644
+--- a/src/wayland/meta-cursor-wayland.c
++++ b/src/wayland/meta-cursor-wayland.c
+@@ -72,14 +72,14 @@ meta_cursor_wayland_prepare_at (ClutterCursor *cursor,
+     meta_monitor_manager_get_logical_monitor_at (monitor_manager, x, y);
+   if (logical_monitor)
+     {
+-      int surface_scale;
++      float surface_scale;
+       float scale;
+ #ifdef HAVE_XWAYLAND
+       MetaXWaylandManager *xwayland_manager =
+         &surface->compositor->xwayland_manager;
+ 
+       if (meta_wayland_surface_is_xwayland (surface))
+-        surface_scale = meta_xwayland_get_x11_ui_scaling_factor (xwayland_manager);
++        surface_scale = meta_xwayland_get_x11_cursor_scale (xwayland_manager);
+       else
+ #endif /* HAVE_XWAYLAND */
+         surface_scale = surface->applied_state.scale;
+diff --git a/src/wayland/meta-wayland-outputs.c b/src/wayland/meta-wayland-outputs.c
+index 84cd16e..0cd9aa6 100644
+--- a/src/wayland/meta-wayland-outputs.c
++++ b/src/wayland/meta-wayland-outputs.c
+@@ -71,7 +71,7 @@ struct _MetaWaylandOutput
+   MetaMonitor *monitor;
+ 
+ #ifdef HAVE_XWAYLAND
+-  int xwayland_scale;
++  float xwayland_scale;
+ #endif
+ };
+ 
+@@ -213,11 +213,11 @@ maybe_scale_for_xwayland (MetaWaylandOutput  *wayland_output,
+     {
+       MetaXWaylandManager *xwayland_manager =
+         &wayland_output->compositor->xwayland_manager;
+-      int xwayland_scale;
++      float xwayland_scale;
+ 
+       xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
+-      *x *= xwayland_scale;
+-      *y *= xwayland_scale;
++      *x = (int) roundf (*x * xwayland_scale);
++      *y = (int) roundf (*y * xwayland_scale);
+     }
+ #endif
+ }
+diff --git a/src/wayland/meta-wayland-pointer.c b/src/wayland/meta-wayland-pointer.c
+index 409d311..3434c73 100644
+--- a/src/wayland/meta-wayland-pointer.c
++++ b/src/wayland/meta-wayland-pointer.c
+@@ -1357,7 +1357,7 @@ pointer_set_cursor (struct wl_client *client,
+         {
+           MetaXWaylandManager *xwayland_manager =
+             &surface->compositor->xwayland_manager;
+-          int scale;
++          float scale;
+ 
+           scale = meta_xwayland_get_effective_scale (xwayland_manager);
+           hot_x = (int32_t) round (hot_x / (double) scale);
+diff --git a/src/wayland/meta-wayland-surface-private.h b/src/wayland/meta-wayland-surface-private.h
+index e08cca7..7b21000 100644
+--- a/src/wayland/meta-wayland-surface-private.h
++++ b/src/wayland/meta-wayland-surface-private.h
+@@ -219,7 +219,7 @@ struct _MetaWaylandSurface
+     GNode *subsurface_branch_node;
+     GNode *subsurface_leaf_node;
+     MetaMultiTexture *texture;
+-    int scale;
++    float scale;
+     gboolean is_valid;
+     MetaMultiTextureAlphaMode premult;
+     MetaMultiTextureCoefficients coeffs;
+diff --git a/src/wayland/meta-wayland-surface.c b/src/wayland/meta-wayland-surface.c
+index fd84a75..5278d05 100644
+--- a/src/wayland/meta-wayland-surface.c
++++ b/src/wayland/meta-wayland-surface.c
+@@ -29,6 +29,7 @@
+ #include "clutter/clutter.h"
+ #include "cogl/cogl.h"
+ #include "fifo-v1-server-protocol.h"
++#include "compositor/meta-buffer-scale.h"
+ #include "compositor/meta-surface-actor-wayland.h"
+ #include "compositor/meta-surface-actor.h"
+ #include "compositor/meta-window-actor-private.h"
+@@ -299,6 +300,29 @@ region_transform (const MtkRegion     *region,
+   return transformed_region;
+ }
+ 
++static MtkRegion *
++scale_region (MtkRegion *region,
++              double     scale)
++{
++  g_autofree MtkRectangle *rects = NULL;
++  int n_rects, i;
++
++  n_rects = mtk_region_num_rectangles (region);
++  if (n_rects == 0)
++    return mtk_region_create ();
++
++  rects = g_new0 (MtkRectangle, n_rects);
++  for (i = 0; i < n_rects; i++)
++    {
++      rects[i] = mtk_region_get_rectangle (region, i);
++      mtk_rectangle_scale_double (&rects[i], scale,
++                                  MTK_ROUNDING_STRATEGY_GROW,
++                                  &rects[i]);
++    }
++
++  return mtk_region_create_rectangles (rects, n_rects);
++}
++
+ static void
+ surface_process_damage (MetaWaylandSurface *surface,
+                         MtkRegion          *surface_region,
+@@ -322,7 +346,7 @@ surface_process_damage (MetaWaylandSurface *surface,
+ 
+   if (!mtk_region_is_empty (surface_region))
+     {
+-      int surface_scale = surface->applied_state.scale;
++      float surface_scale = surface->applied_state.scale;
+       MtkRectangle surface_rect;
+       g_autoptr (MtkRegion) scaled_region = NULL;
+       g_autoptr (MtkRegion) transformed_region = NULL;
+@@ -365,15 +389,15 @@ surface_process_damage (MetaWaylandSurface *surface,
+             }
+ 
+           src_rect = (graphene_rect_t) {
+-            .size.width = width / surface_scale,
+-            .size.height = height / surface_scale
++            .size.width = meta_unscale_buffer_size (width, surface_scale),
++            .size.height = meta_unscale_buffer_size (height, surface_scale)
+           };
+         }
+       viewport_region = mtk_region_crop_and_scale (surface_region,
+                                                    &src_rect,
+                                                    surface_rect.width,
+                                                    surface_rect.height);
+-      scaled_region = mtk_region_scale (viewport_region, surface_scale);
++      scaled_region = scale_region (viewport_region, surface_scale);
+       transformed_region = region_transform (scaled_region,
+                                              surface->buffer_transform,
+                                              buffer_rect.width,
+@@ -816,7 +840,7 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
+   if (window && meta_wayland_surface_is_xwayland (surface))
+     {
+       gboolean has_dst_size = state->viewport_dst_width > 0;
+-      int scale = surface->applied_state.scale;
++      float scale = surface->applied_state.scale;
+ 
+       /* Compensate for rootless Xwayland always calculating viewport based on
+        * buffer scale 1
+@@ -825,8 +849,10 @@ meta_wayland_surface_apply_viewport (MetaWaylandSurface      *surface,
+       state->viewport_src_rect.origin.y /= scale;
+       state->viewport_src_rect.size.width /= scale;
+       state->viewport_src_rect.size.height /= scale;
+-      state->viewport_dst_width /= scale;
+-      state->viewport_dst_height /= scale;
++      state->viewport_dst_width =
++        meta_unscale_buffer_size (state->viewport_dst_width, scale);
++      state->viewport_dst_height =
++        meta_unscale_buffer_size (state->viewport_dst_height, scale);
+ 
+       if (has_dst_size != surface->viewport.has_dst_size ||
+           (has_dst_size &&
+@@ -1046,8 +1072,8 @@ meta_wayland_surface_apply_state (MetaWaylandSurface      *surface,
+                * on buffer scale 1
+                */
+               surface->input_region =
+-                mtk_region_downscale (state->input_region,
+-                                      surface->applied_state.scale);
++                scale_region (state->input_region,
++                              1.0 / surface->applied_state.scale);
+             }
+           else
+             {
+@@ -1205,7 +1231,8 @@ meta_wayland_surface_commit (MetaWaylandSurface *surface)
+   if (surface->committed_state.texture)
+     {
+       MetaMultiTexture *committed_texture = surface->committed_state.texture;
+-      int committed_scale = surface->committed_state.scale;
++      /* Always an integer here, only Xwayland surfaces have fractional scales */
++      int committed_scale = (int) surface->committed_state.scale;
+ 
+       if (((meta_multi_texture_get_width (committed_texture) % committed_scale != 0) ||
+            (meta_multi_texture_get_height (committed_texture) % committed_scale != 0)) &&
+@@ -2540,7 +2567,7 @@ meta_wayland_surface_get_width (MetaWaylandSurface *surface)
+       else
+         width = meta_wayland_surface_get_buffer_width (surface);
+ 
+-      return width / surface->applied_state.scale;
++      return meta_unscale_buffer_size (width, surface->applied_state.scale);
+     }
+ }
+ 
+@@ -2567,7 +2594,7 @@ meta_wayland_surface_get_height (MetaWaylandSurface *surface)
+       else
+         height = meta_wayland_surface_get_buffer_height (surface);
+ 
+-      return height / surface->applied_state.scale;
++      return meta_unscale_buffer_size (height, surface->applied_state.scale);
+     }
+ }
+ 
+@@ -2658,7 +2685,7 @@ meta_wayland_surface_try_acquire_scanout (MetaWaylandSurface *surface,
+ 
+   if (surface->viewport.has_src_rect)
+     {
+-      int buffer_scale = surface->applied_state.scale;
++      float buffer_scale = surface->applied_state.scale;
+ 
+       src_rect = surface->viewport.src_rect;
+ 
+diff --git a/src/wayland/meta-wayland-tablet-tool.c b/src/wayland/meta-wayland-tablet-tool.c
+index d25de93..0390ca6 100644
+--- a/src/wayland/meta-wayland-tablet-tool.c
++++ b/src/wayland/meta-wayland-tablet-tool.c
+@@ -523,7 +523,7 @@ tool_set_cursor (struct wl_client   *client,
+         {
+           MetaXWaylandManager *xwayland_manager =
+             &surface->compositor->xwayland_manager;
+-          int scale;
++          float scale;
+ 
+           scale = meta_xwayland_get_effective_scale (xwayland_manager);
+           hot_x = (int32_t) round (hot_x / (double) scale);
+diff --git a/src/wayland/meta-window-xwayland.c b/src/wayland/meta-window-xwayland.c
+index d4a02f2..0571deb 100644
+--- a/src/wayland/meta-window-xwayland.c
++++ b/src/wayland/meta-window-xwayland.c
+@@ -20,6 +20,7 @@
+ 
+ #include <X11/Xatom.h>
+ 
++#include "compositor/meta-buffer-scale.h"
+ #include "mtk/mtk-x11.h"
+ #include "x11/meta-x11-display-private.h"
+ #include "x11/meta-x11-frame.h"
+@@ -326,6 +327,21 @@ meta_window_xwayland_process_property_notify (MetaWindow     *window,
+     meta_window_queue (window, META_QUEUE_MOVE_RESIZE);
+ }
+ 
++/*
++ * With a fractional scale, always growing or always shrinking doesn't round
++ * trip between stage and protocol coordinates, so windows would drift or change
++ * size each time their geometry is converted. Rounding to nearest does.
++ */
++static MtkRoundingStrategy
++adjust_rounding_strategy (MtkRoundingStrategy rounding_strategy,
++                          float               xwayland_scale)
++{
++  if (meta_is_fractional_scale (xwayland_scale))
++    return MTK_ROUNDING_STRATEGY_ROUND;
++  else
++    return rounding_strategy;
++}
++
+ static int
+ scale_and_handle_overflow (int                 input,
+                            float               scale,
+@@ -356,6 +372,21 @@ scale_and_handle_overflow (int                 input,
+     return (int) value;
+ }
+ 
++static int
++scale_size (int   size,
++            float scale,
++            float xwayland_scale)
++{
++  MtkRoundingStrategy rounding_strategy =
++    adjust_rounding_strategy (MTK_ROUNDING_STRATEGY_GROW, xwayland_scale);
++  int scaled_size;
++
++  scaled_size = scale_and_handle_overflow (size, scale, rounding_strategy);
++
++  /* Never let a non-empty size become empty */
++  return size > 0 ? MAX (scaled_size, 1) : scaled_size;
++}
++
+ static float
+ get_viewport_scale_x (MetaWaylandSurface *surface)
+ {
+@@ -424,6 +455,7 @@ meta_window_xwayland_stage_to_protocol (MetaWindow          *window,
+   float scale;
+ 
+   scale = meta_xwayland_get_effective_scale (xwayland_manager);
++  rounding_strategy = adjust_rounding_strategy (rounding_strategy, scale);
+ 
+   if (protocol_x)
+     {
+@@ -450,9 +482,11 @@ meta_window_xwayland_stage_to_protocol_size (MetaWindow *window,
+     meta_context_get_wayland_compositor (context);
+   MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+   MetaWaylandSurface *surface;
++  float xwayland_scale;
+   float scale_w, scale_h;
+ 
+-  scale_w = scale_h = meta_xwayland_get_effective_scale (xwayland_manager);
++  xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
++  scale_w = scale_h = xwayland_scale;
+ 
+   surface = meta_window_get_wayland_surface (window);
+   if (surface && surface->viewport.has_dst_size)
+@@ -465,15 +499,9 @@ meta_window_xwayland_stage_to_protocol_size (MetaWindow *window,
+     }
+ 
+   if (protocol_w)
+-    {
+-      *protocol_w = scale_and_handle_overflow (stage_w, scale_w,
+-                                               MTK_ROUNDING_STRATEGY_GROW);
+-    }
++    *protocol_w = scale_size (stage_w, scale_w, xwayland_scale);
+   if (protocol_h)
+-    {
+-      *protocol_h = scale_and_handle_overflow (stage_h, scale_h,
+-                                               MTK_ROUNDING_STRATEGY_GROW);
+-    }
++    *protocol_h = scale_size (stage_h, scale_h, xwayland_scale);
+ }
+ 
+ static void
+@@ -489,11 +517,13 @@ meta_window_xwayland_protocol_to_stage (MetaWindow          *window,
+   MetaWaylandCompositor *wayland_compositor =
+     meta_context_get_wayland_compositor (context);
+   MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+-  int xwayland_scale;
++  float xwayland_scale;
+   float scale;
+ 
+   xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
+   scale = 1.0f / xwayland_scale;
++  rounding_strategy = adjust_rounding_strategy (rounding_strategy,
++                                                xwayland_scale);
+ 
+   if (stage_x)
+     {
+@@ -520,7 +550,7 @@ meta_window_xwayland_protocol_to_stage_size (MetaWindow *window,
+     meta_context_get_wayland_compositor (context);
+   MetaXWaylandManager *xwayland_manager = &wayland_compositor->xwayland_manager;
+   MetaWaylandSurface *surface;
+-  int xwayland_scale;
++  float xwayland_scale;
+   float scale_w, scale_h;
+ 
+   xwayland_scale = meta_xwayland_get_effective_scale (xwayland_manager);
+@@ -537,15 +567,9 @@ meta_window_xwayland_protocol_to_stage_size (MetaWindow *window,
+     }
+ 
+   if (stage_w)
+-    {
+-      *stage_w = scale_and_handle_overflow (protocol_w, scale_w,
+-                                            MTK_ROUNDING_STRATEGY_GROW);
+-    }
++    *stage_w = scale_size (protocol_w, scale_w, xwayland_scale);
+   if (stage_h)
+-    {
+-      *stage_h = scale_and_handle_overflow (protocol_h, scale_h,
+-                                            MTK_ROUNDING_STRATEGY_GROW);
+-    }
++    *stage_h = scale_size (protocol_h, scale_h, xwayland_scale);
+ }
+ 
+ void
+diff --git a/src/wayland/meta-xwayland-surface.c b/src/wayland/meta-xwayland-surface.c
+index 8e7307a..8cbd70f 100644
+--- a/src/wayland/meta-xwayland-surface.c
++++ b/src/wayland/meta-xwayland-surface.c
+@@ -175,7 +175,7 @@ meta_xwayland_surface_get_relative_coordinates (MetaWaylandSurfaceRole *surface_
+   MetaWaylandSurface *surface =
+     meta_wayland_surface_role_get_surface (surface_role);
+   MtkRectangle window_rect = { 0 };
+-  int xwayland_scale = surface->applied_state.scale;
++  float xwayland_scale = surface->applied_state.scale;
+ 
+   if (xwayland_surface->window)
+     meta_window_get_buffer_rect (xwayland_surface->window, &window_rect);
+@@ -230,7 +230,12 @@ meta_xwayland_surface_sync_actor_state (MetaWaylandActorSurface *actor_surface)
+       MetaWindowActor *window_actor =
+         meta_window_actor_from_window (xwayland_surface->window);
+ 
++      MetaSurfaceActor *surface_actor =
++        meta_wayland_actor_surface_get_actor (actor_surface);
++
+       actor_surface_class->sync_actor_state (actor_surface);
++      meta_surface_actor_wayland_sync_buffer_size (
++        META_SURFACE_ACTOR_WAYLAND (surface_actor));
+       meta_window_actor_update_regions (window_actor);
+     }
+ }
+diff --git a/src/wayland/meta-xwayland.c b/src/wayland/meta-xwayland.c
+index 4b99bab..35b79dd 100644
+--- a/src/wayland/meta-xwayland.c
++++ b/src/wayland/meta-xwayland.c
+@@ -1364,7 +1364,7 @@ meta_xwayland_set_should_enable_ei_portal (MetaXWaylandManager  *manager,
+   manager->should_enable_ei_portal = should_enable_ei_portal;
+ }
+ 
+-int
++float
+ meta_xwayland_get_effective_scale (MetaXWaylandManager *manager)
+ {
+   MetaWaylandCompositor *compositor = manager->compositor;
+@@ -1384,9 +1384,9 @@ meta_xwayland_get_effective_scale (MetaXWaylandManager *manager)
+ 
+         if (meta_settings_get_xwayland_scaling_factor (settings,
+                                                        &scaling_factor))
+-          return (int) roundf (scaling_factor);
++          return MAX (scaling_factor, 1.0f);
+         else
+-          return (int) ceil (manager->highest_monitor_scale);
++          return MAX ((float) manager->highest_monitor_scale, 1.0f);
+       }
+     }
+ 
+@@ -1407,6 +1407,27 @@ meta_xwayland_get_x11_ui_scaling_factor (MetaXWaylandManager *manager)
+     {
+     case META_LOGICAL_MONITOR_LAYOUT_MODE_PHYSICAL:
+       return meta_settings_get_ui_scaling_factor (settings);
++    case META_LOGICAL_MONITOR_LAYOUT_MODE_LOGICAL:
++      /* Toolkits only understand integer window scales */
++      return (int) roundf (meta_xwayland_get_effective_scale (manager));
++    }
++
++  g_assert_not_reached ();
++}
++
++float
++meta_xwayland_get_x11_cursor_scale (MetaXWaylandManager *manager)
++{
++  MetaWaylandCompositor *compositor = manager->compositor;
++  MetaContext *context = meta_wayland_compositor_get_context (compositor);
++  MetaBackend *backend = meta_context_get_backend (context);
++  MetaMonitorManager *monitor_manager =
++    meta_backend_get_monitor_manager (backend);
++
++  switch (meta_monitor_manager_get_layout_mode (monitor_manager))
++    {
++    case META_LOGICAL_MONITOR_LAYOUT_MODE_PHYSICAL:
++      return meta_xwayland_get_x11_ui_scaling_factor (manager);
+     case META_LOGICAL_MONITOR_LAYOUT_MODE_LOGICAL:
+       return meta_xwayland_get_effective_scale (manager);
+     }
+diff --git a/src/wayland/meta-xwayland.h b/src/wayland/meta-xwayland.h
+index ed8540a..f2fbe02 100644
+--- a/src/wayland/meta-xwayland.h
++++ b/src/wayland/meta-xwayland.h
+@@ -45,10 +45,12 @@ gboolean meta_xwayland_signal (MetaXWaylandManager  *manager,
+                                int                   signum,
+                                GError              **error);
+ 
+-int meta_xwayland_get_effective_scale (MetaXWaylandManager *manager);
++float meta_xwayland_get_effective_scale (MetaXWaylandManager *manager);
+ 
+ int meta_xwayland_get_x11_ui_scaling_factor (MetaXWaylandManager *manager);
+ 
++float meta_xwayland_get_x11_cursor_scale (MetaXWaylandManager *manager);
++
+ const char * meta_xwayland_get_public_display_name (MetaXWaylandManager *manager);
+ 
+ const char * meta_xwayland_get_xauthority (MetaXWaylandManager *manager);
+diff --git a/src/x11/meta-x11-display.c b/src/x11/meta-x11-display.c
+index caf29b8..2d807f7 100644
+--- a/src/x11/meta-x11-display.c
++++ b/src/x11/meta-x11-display.c
+@@ -135,7 +135,7 @@ stage_to_protocol (MetaX11Display *x11_display,
+ {
+   MetaDisplay *display = meta_x11_display_get_display (x11_display);
+   MetaContext *context = meta_display_get_context (display);
+-  int scale = 1;
++  float scale;
+ 
+   MetaWaylandCompositor *wayland_compositor =
+     meta_context_get_wayland_compositor (context);
+@@ -145,9 +145,9 @@ stage_to_protocol (MetaX11Display *x11_display,
+   scale = meta_xwayland_get_effective_scale (xwayland_manager);
+ 
+   if (protocol_x)
+-    *protocol_x = stage_x * scale;
++    *protocol_x = (int) roundf (stage_x * scale);
+   if (protocol_y)
+-    *protocol_y = stage_y * scale;
++    *protocol_y = (int) roundf (stage_y * scale);
+ }
+ 
+ static void
+@@ -1663,12 +1663,12 @@ update_cursor_theme (MetaX11Display *x11_display)
+     meta_context_get_wayland_compositor (context);
+   MetaXWaylandManager *xwayland_manager =
+     &wayland_compositor->xwayland_manager;
+-  int scale =
+-    meta_xwayland_get_x11_ui_scaling_factor (xwayland_manager);
++  float scale =
++    meta_xwayland_get_x11_cursor_scale (xwayland_manager);
+   int size;
+   const char *theme;
+ 
+-  size = meta_prefs_get_cursor_size () * scale;
++  size = (int) roundf (meta_prefs_get_cursor_size () * scale);
+ 
+   theme = meta_prefs_get_cursor_theme ();
+ 

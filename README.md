@@ -1,0 +1,95 @@
+# Mutter fractional scaling fix for X11 games
+
+[Deutsch](README.de.md)
+
+With a fractional display scale (125 %, 133 %, 150 %, …), GNOME makes X11 apps
+and games render at a much higher resolution than the monitor has, and then
+scales the result down. This patch makes them see the real resolution.
+
+What X11 clients see on a 3840×2160 monitor, measured with Mutter 51.2:
+
+| Scale | Original  | With the fix |
+|-------|-----------|--------------|
+| 100 % | 3840×2160 | 3840×2160    |
+| 125 % | 6144×3456 | 3840×2160    |
+| 133 % | 5760×3240 | 3840×2160    |
+| 150 % | 5120×2880 | 3840×2160    |
+| 167 % | 4608×2592 | 3840×2160    |
+| 175 % | 4608×2592 | 3840×2160    |
+| 200 % | 3840×2160 | 3840×2160    |
+| 250 % | 4608×2592 | 3840×2160    |
+| 300 % | 3840×2160 | 3840×2160    |
+
+## Usage
+
+Requires an Arch-based distribution, GNOME on Wayland and `base-devel`.
+
+### App
+
+```bash
+./app-setup install     # adds "Scaling Fix" to your app grid
+```
+
+It shows your displays, their scale and what games see, and installs or removes
+the fix with a click. `./app-setup uninstall`, or the app's menu, removes the app
+again.
+
+### Terminal
+
+```bash
+./mutter-fractional-fix install   # build, test and install
+./mutter-fractional-fix remove    # restore the original package
+./mutter-fractional-fix status
+```
+
+Without an argument it shows a menu.
+
+**Log out and back in after installing or removing**, until then GNOME keeps
+running the previous version.
+
+`install` rebuilds your distribution's own Mutter version with
+[one patch](patches/xwayland-fractional-scale.patch), and tests the result in a
+separate headless session before installing it. If anything fails, nothing is
+installed.
+
+## Good to know
+
+- **Updates replace the fix.** A Mutter update installs the original package
+  again; pacman then reminds you to run `install` again. A new Mutter version
+  may need an updated patch.
+- **After a Mutter update** the app notices that the fix is gone, sends a
+  notification and adds it again with one click. If the patch doesn't fit the new
+  version yet, it says so and changes nothing.
+- **Sharp X11 windows.** Mutter only aligns Wayland windows to physical pixels.
+  The patch does so for X11 windows too, otherwise they'd be blurry at fractional
+  scales. On several monitors with different scales, only the ones with the
+  highest scale are perfectly sharp.
+- **Size of X11 apps.** GNOME only announces whole scales to X11 apps, so Steam
+  and others would look too small at 125 % or 133 %. `app-setup` therefore sets up
+  a small background service that announces the exact scale. There is a switch
+  for it in the app. Restart the affected apps after changing it.
+- **Changing the scale while apps are open.** Windows stay sharp, but restart X11
+  apps to get the right size. Until then, windows with a fixed size can have a
+  frame that's too big or small, see the
+  [open proposal for Mutter](https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/5543).
+- **Log of the last run:** `~/.local/state/mutter-fractional-fix/last.log`, also
+  in the menu of the app.
+- **Several monitors:** Xwayland has a single scale, that of the monitor with the
+  highest one. On the others, X11 apps still see a higher resolution.
+- **If the desktop doesn't start:** switch to a text console with
+  Ctrl+Alt+F3, log in and run `sudo pacman -S mutter`.
+
+## Tests
+
+`tests/run.sh [MUTTER_BINARY]` checks the table above and that windows keep
+their size. It doesn't touch the running session.
+
+`tests/test_app.py` tests the app without changing the system. To run it on an
+invisible display:
+
+```bash
+dbus-run-session -- mutter --headless --virtual-monitor 1920x1200 -- python3 tests/test_app.py
+```
+
+This is an unofficial patch, not affiliated with the GNOME project. License:
+GPL-2.0-or-later, like Mutter.

@@ -1,0 +1,120 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Adds the graphical app to the app grid of the current user, or removes it.
+# Also sets up two services: one corrects the size of X11 apps, the other tells
+# the user when a Mutter update has replaced the fix.
+# This doesn't install or remove the fix itself.
+#
+# Usage: app-setup [install|uninstall]
+
+set -euo pipefail
+
+readonly APP_ID=io.github.MutterFractionalFix
+readonly DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+readonly TARGET=$DATA/mutter-fractional-fix
+readonly LAUNCHER=$DATA/applications/$APP_ID.desktop
+readonly SERVICE=mutter-fractional-fix-x11-scale.service
+readonly UNITS=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+readonly SERVICE_FILE=$UNITS/$SERVICE
+readonly UPDATE_CHECK=mutter-fractional-fix-update-check
+# Lets notifications open the app
+readonly DBUS_SERVICE=$DATA/dbus-1/services/$APP_ID.service
+readonly STATE=${XDG_STATE_HOME:-$HOME/.local/state}/mutter-fractional-fix
+readonly ICON=$DATA/icons/hicolor/scalable/apps/$APP_ID.svg
+
+HERE=$(dirname "$(realpath "$0")")
+readonly HERE
+
+uninstall() {
+  if [[ -e $SERVICE_FILE ]]; then
+    "$HERE/app/x11_scale.py" disable
+    rm -f "$SERVICE_FILE"
+  fi
+  if [[ -e $UNITS/$UPDATE_CHECK.path ]]; then
+    systemctl --user --quiet disable --now "$UPDATE_CHECK.path" "$UPDATE_CHECK.service"
+    rm -f "$UNITS/$UPDATE_CHECK".{path,service}
+  fi
+  systemctl --user daemon-reload
+  rm -rf "$TARGET"
+  rm -f "$LAUNCHER" "$ICON" "$DBUS_SERVICE"
+}
+
+install_app() {
+  if [[ $HERE == "$(realpath -m "$TARGET")" ]]; then
+    echo "Already installed." >&2
+    exit 1
+  fi
+  uninstall
+  mkdir -p "$TARGET"
+  cp -r "$HERE"/{app,patches,tests,mutter-fractional-fix,app-setup,LICENSE} "$TARGET"
+  rm -rf "$TARGET/app/__pycache__"
+  install -Dm644 "$HERE/app/icon.svg" "$ICON"
+  install -Dm644 /dev/stdin "$LAUNCHER" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Scaling Fix
+Name[de]=Skalierungs-Fix
+Comment=Make games use the real resolution of your display
+Comment[de]=Spiele nutzen die echte Auflösung deines Bildschirms
+Exec="$TARGET/app/main.py"
+Icon=$APP_ID
+Categories=GTK;Settings;
+Keywords=scaling;resolution;fractional;games;Skalierung;Auflösung;Spiele;
+StartupNotify=true
+DESKTOP
+  install -Dm644 /dev/stdin "$SERVICE_FILE" <<UNIT
+[Unit]
+Description=Announce the exact display scale to X11 apps
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart="$TARGET/app/x11_scale.py" run
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
+UNIT
+  install -Dm644 /dev/stdin "$DBUS_SERVICE" <<DBUS
+[D-BUS Service]
+Name=$APP_ID
+Exec="$TARGET/app/main.py" --gapplication-service
+DBUS
+  install -Dm644 /dev/stdin "$UNITS/$UPDATE_CHECK.service" <<UNIT
+[Unit]
+Description=Tell the user if a Mutter update replaced the scaling fix
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gapplication action $APP_ID check-update
+
+[Install]
+WantedBy=graphical-session.target
+UNIT
+  install -Dm644 /dev/stdin "$UNITS/$UPDATE_CHECK.path" <<UNIT
+[Unit]
+Description=Watch for Mutter updates
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=/usr/bin/mutter
+
+[Install]
+WantedBy=graphical-session.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user --quiet enable "$UPDATE_CHECK.service"
+  systemctl --user --quiet enable --now "$UPDATE_CHECK.path"
+  gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+    --method org.freedesktop.DBus.ReloadConfig >/dev/null
+  "$TARGET/app/x11_scale.py" enable
+}
+
+case ${1:-install} in
+  install) install_app; echo "Installed. \"Scaling Fix\" is in your app grid now." ;;
+  uninstall) uninstall; rm -rf "$STATE"; echo "Removed." ;;
+  *) echo "usage: ${0##*/} [install|uninstall]" >&2; exit 1 ;;
+esac
